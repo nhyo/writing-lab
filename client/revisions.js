@@ -7,6 +7,7 @@ const Revisions = (() => {
       version: v,
       versions,
       locks,
+      edits,
       run: source,
     } = await api(path + (version ? '?version=' + version : ''));
     const current = doc.current_id === v.id;
@@ -46,6 +47,55 @@ const Revisions = (() => {
     field.value = v.body;
     field.readOnly = !current || locks.length > 0;
     const tools = $('rev-tools');
+    tools.insertAdjacentHTML(
+      'afterend',
+      `<details id="rev-export"><summary>复查与导出 · 第 ${v.number} 版</summary>
+      <p>只导出所选已保存版本的正文。请先核对事实、来源与引用，风险提示可能遗漏。</p>
+      <div class="row"><button data-format="check">复查所选版</button><button data-format="txt">下载 TXT</button><button data-format="md">下载 Markdown</button><button data-format="list">下载核对清单</button></div>
+      <div id="rev-check"></div></details>`,
+    );
+    $('rev-export').onclick = (e) => {
+      const format = e.target.dataset.format;
+      if (!format) return;
+      run(async () => {
+        if (dirty) throw Error('请先保存修改或放弃编辑后再导出');
+        const result = await api('writing/' + source.id + '/review?version=' + v.id);
+        const checklist = [
+          '第 ' + v.number + ' 版 · 待作者核实',
+          '[ ] 主体、数字、时间、因果与否定',
+          '[ ] 范例复用与引用许可',
+          '[ ] 去除私人信息和占位符',
+          ...result.lines.flatMap((line, i) => {
+            const issues = [...line.markers, ...line.overlap.map((x) => '检查范例 ' + x)];
+            return issues.length ? ['第 ' + (i + 1) + ' 句　' + issues.join('、')] : [];
+          }),
+        ].join('\n');
+        $('rev-check').innerHTML = '<div class="prose">' + esc(checklist) + '</div>';
+        if (format === 'check') return;
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(
+          new Blob([format === 'list' ? checklist : result.body], {
+            type: format === 'md' ? 'text/markdown;charset=utf-8' : 'text/plain;charset=utf-8',
+          }),
+        );
+        link.download =
+          'Writing-Lab-' +
+          id.slice(0, 8) +
+          '-v' +
+          v.number +
+          (format === 'list' ? '-checklist.txt' : '.' + format);
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+      });
+    };
+    let pasted = false;
+    $('rev-work').addEventListener('beforeinput', (e) => {
+      if (['insertFromPaste', 'insertFromDrop', 'insertFromYank'].includes(e.inputType)) pasted = true;
+    });
+    $('rev-work').addEventListener('paste', () => {
+      pasted = true;
+    });
+    showFeedback({ doc, edits, current, path, version: v.id, reopen: () => open(id, v.id) });
     if (versions.length > 1) {
       tools.innerHTML = '<button type="button" id="rev-compare">比较版本</button>';
       $('rev-compare').onclick = () => {
@@ -186,6 +236,7 @@ const Revisions = (() => {
         await reload(
           await api(path, {
             ...stamp,
+            pasted,
             ...(fragment
               ? {
                   action: 'patch',
@@ -199,6 +250,94 @@ const Revisions = (() => {
           }),
         );
       });
+  }
+  function showFeedback({ doc, edits, current, path, version, reopen }) {
+    if (!edits.length) return;
+    const actors = {
+      author: '本人编辑',
+      paste: '含粘贴 · 待核实',
+      model: '模型建议',
+      restore: '恢复版本',
+    };
+    const kinds = {
+      fact: '事实待核对',
+      wording: '措辞变化',
+      delete: '删除',
+      move: '可能移动',
+      unknown: '待核对',
+      format: '格式变化',
+      restore: '恢复',
+    };
+    const decisions = {
+      preference: '已确认偏好',
+      disable: '已撤回',
+      fact: '已核实',
+      once: '仅本次',
+      ignore: '已忽略',
+      superseded: '已有后续版本',
+    };
+    const notes = $('rev-notes');
+    notes.innerHTML = `<details><summary>编辑反馈 · ${edits.length} 处变动</summary>
+      <small>仅对当前版的本人修改提供候选。数字、角色和否定词需核实。含粘贴的保存整次保留为待核实，建议分次保存。保存下一版后未确认项失效。</small>
+      ${edits
+        .map((e, i) => {
+          const eligible =
+            current &&
+            e.actor === 'author' &&
+            e.decision === 'pending' &&
+            ['wording', 'delete', 'fact'].includes(e.kind);
+          return `<section class="piece"><div class="row">${tag(actors[e.actor])}${tag(kinds[e.kind], e.kind === 'fact' ? 'warn' : 'good')}${esc(decisions[e.decision])} ${esc(e.topic)}</div>
+          <p><del>${esc(e.before)}</del> <ins>${esc(e.after)}</ins></p>
+          <div class="row" data-index="${i}">${
+            eligible
+              ? `${e.kind !== 'fact' ? '<button data-choice="preference">确认体裁偏好</button>' : ''}${e.kind !== 'delete' ? '<button data-choice="fact">核实事实</button>' : ''}
+          <button data-choice="once">仅本次</button><button data-choice="ignore">忽略</button>`
+              : e.decision === 'preference'
+                ? '<button data-choice="disable">撤回偏好</button>'
+                : ''
+          }</div></section>`;
+        })
+        .join('')}</details>`;
+    notes.onclick = (e) => {
+      const decision = e.target.dataset.choice;
+      if (!decision) return;
+      const edit = edits[Number(e.target.parentElement.dataset.index)];
+      const save = (extra) =>
+        run(async () => {
+          await api(path + '/feedback', { revision: doc.revision, event: edit.id, decision, ...extra });
+          dirty = false;
+          await refresh();
+          await reopen();
+          $('rev-notes').querySelector('details').open = true;
+        });
+      if (dirty) {
+        message('请先保存正文');
+        return;
+      }
+      if (!['fact', 'preference'].includes(decision)) {
+        save({});
+        return;
+      }
+      const pref = decision === 'preference';
+      const materials = Object.fromEntries([
+        ['', '新增独立自述'],
+        ...state.materials.filter((x) => x.available).map((m) => [m.id, m.statement]),
+      ]);
+      panel(
+        pref ? '确认体裁偏好' : '核实事实',
+        `<div class="note"><del>${esc(edit.before)}</del>　<ins>${esc(edit.after)}</ins></div>
+        <form id="rev-feedback">${pref ? input('topic', '偏好名称') + input('advice', '下次写「' + esc(doc.genre) + '」时的要求') : select('material', '关联已核实素材', materials, '') + input('statement', '新增时填写已核实的完整事实')}
+        <p>保存为独立${pref ? '体裁要求' : '个人事实'}，恢复旧版或删除原稿后仍会保留。可在${pref ? '写作风格' : '个人素材'}中管理。</p>
+        <label><input type="checkbox" required>我已核对并确认以上内容</label><div class="actions"><button type="button" id="rev-return">返回编辑</button><button class="primary">确认保存</button></div></form>`,
+      );
+      $('rev-return').onclick = () => {
+        if (discard()) run(reopen);
+      };
+      $('rev-feedback').onsubmit = (ev) => {
+        ev.preventDefault();
+        save({ ...Object.fromEntries(new FormData(ev.target)), confirm: true });
+      };
+    };
   }
   async function modelPreview(p, back, reload) {
     const { ticket } = p;

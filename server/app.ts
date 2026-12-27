@@ -11,6 +11,7 @@ import { cleanFiles, pending, impact, remove } from './services/cleanup';
 import { review } from './services/review';
 import type { Provider } from './services/provider';
 import { Identities, type Workspace } from './identities';
+import { feedback } from './services/feedback';
 import { compareVersions } from './services/changes';
 import { revisionView, reviseDraft } from './services/revisions';
 
@@ -93,6 +94,9 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
     });
   }
   const id = (req: FastifyRequest) => string(fields(req.params).id);
+  route('POST', '/api/revisions/:id/feedback', ({ docs }, req) =>
+    feedback(docs, id(req), fields(req.body)),
+  );
   route('POST', '/api/revisions/:id/preview', ({ writing }, req) =>
     writing.revisions.preview(id(req), fields(req.body)),
   );

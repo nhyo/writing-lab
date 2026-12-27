@@ -3,6 +3,7 @@ import { choice, ensure, getDoc, getVersion, one, rows, string, type Fields } fr
 import type { Documents } from './documents';
 import { assemble, locksFor, setLock, slotsFor } from './locks';
 import { fromTextarea } from './changes';
+import { editsFor, recordEdits } from './feedback';
 
 export function historyDoc(docs: Documents, id: string) {
   const doc = getDoc(docs.db, id);
@@ -33,7 +34,7 @@ export function revisionView(docs: Documents, id: string, version?: string) {
     'SELECT r.id,r.task_id,r.output FROM writing_runs r JOIN document_versions v ON r.output=v.id WHERE v.document_id=?',
     id,
   );
-  return { doc, version: v, versions, run, locks: locksFor(docs, v) };
+  return { doc, version: v, versions, run, locks: locksFor(docs, v), edits: editsFor(docs, v) };
 }
 
 export function reviseDraft(docs: Documents, id: string, data: Fields) {
@@ -74,6 +75,13 @@ export function commitDraft(
   );
   ensure(prior || body !== base.body, '正文没有变化');
   const version = docs.append(id, body, doc.origin, null, prior?.id ?? null);
+  recordEdits(
+    docs,
+    base,
+    version,
+    body,
+    prior ? 'restore' : actor === 'model' ? 'model' : data.pasted ? 'paste' : 'author',
+  );
   for (const l of locks)
     docs.db.prepare('INSERT INTO locked_ranges VALUES(?,?,?)').run(version, l.start, l.end);
   docs.db

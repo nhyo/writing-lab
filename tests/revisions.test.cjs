@@ -77,6 +77,45 @@ test('R01 历史稿追加、过期写入、恢复、跨文章隔离和重启', (
     reopened.db.close();
   }
 });
+const { feedback } = require('../dist/services/feedback');
+test('R05–R06 人工事实分流、确认体裁偏好、撤回、粘贴、撤销、删除', (t) => {
+  const { save, view, docs, db, card, writing, id, stamp, version } = setup(
+    t,
+    '我主导了五组实验。\n深刻认识。',
+  );
+  save({ action: 'edit', body: '我参与了三组实验。\n后来发现。' });
+  const edits = view().edits;
+  const fact = edits.find((x) => x.kind === 'fact'),
+    words = edits.find((x) => x.kind === 'wording');
+  assert.ok(fact && words);
+  const act = (e, decision, extra = {}) =>
+    feedback(docs, id, { event: e.id, decision, ...stamp(), ...extra });
+  const advice = { topic: '转折', advice: '先写观察' };
+  assert.throws(() => act(fact, 'preference', advice));
+  act(fact, 'fact', { statement: '我参与了三组实验。', confirm: true });
+  assert.equal(db.prepare('SELECT count(*) n FROM material_evidence').get().n, 1);
+  const opts = (c) =>
+    writing
+      .options({ task: c.id, revision: 1, purpose: 'draft' })
+      .sources.some((s) => s.text.includes('先写观察'));
+  assert.equal(opts(card), false);
+  act(words, 'preference', advice);
+  assert.equal(opts(card), true);
+  assert.equal(opts(writing.save({ topic: '课程', genre: '报告' })), false);
+  assert.throws(() => act(words, 'preference', advice));
+  act(words, 'disable');
+  assert.equal(opts(card), false);
+  save({ action: 'edit', pasted: true, body: '粘贴的段落。' });
+  assert.ok(view().edits.every((x) => x.actor === 'paste'));
+  assert.throws(() => act(view().edits[0], 'preference', advice));
+  save({ action: 'edit', body: '待撤销。' });
+  const gone = view().edits[0];
+  save({ action: 'restore', version });
+  assert.throws(() => act(gone, 'preference', advice));
+  assert.ok(view().edits.every((x) => x.actor === 'restore'));
+  remove(docs, id, impact(docs, id).key);
+  assert.equal(db.prepare('SELECT count(*) n FROM edit_events').get().n, 0);
+});
 test('R04 只发选中片段、逐项采纳，确认唯一，拒绝无效或过期响应', async (t) => {
   const { id, stamp, writing, save, provider, sent, view } = setup(t, '私人甲。固定。私人乙。');
   const m = writing.revisions;

@@ -75,12 +75,31 @@ test('Chrome 修订历史、局部锁句、比较与恢复、窄屏', async (t) 
   await click('保存新版');
   await see('已保存到本机 · 第 2 版');
   assert.equal(await text.inputValue(), '我参与了三组实验。\n我先查了原始数据。');
+  await p.locator('#rev-notes summary').click();
+  await click('确认体裁偏好');
+  await p.getByLabel('偏好名称').fill('开头');
+  await p.getByLabel('下次写', { exact: false }).fill('先写检查过程');
+  await p.locator('#rev-feedback input[type=checkbox]').check();
+  await click('确认保存');
+  await see('已确认偏好');
+  await click('撤回偏好');
+  await see('已撤回');
   await click('比较版本');
   await p.locator('#rev-delta ins').first().waitFor();
   await shot('rev-desktop');
   await p.setViewportSize({ width: 360, height: 780 });
   await shot('rev-narrow');
   await p.locator('#rev-work [name=version]').selectOption({ index: 1 });
+  await p.locator('#rev-export summary').click();
+  for (const fmt of ['TXT', 'Markdown', '核对清单']) {
+    const ready = p.waitForEvent('download');
+    await click('下载' + (fmt === '核对清单' ? '' : ' ') + fmt);
+    const download = await ready;
+    const contents = fs.readFileSync(await download.path(), 'utf8');
+    if (fmt === '核对清单')
+      assert.ok(contents.includes('待作者核实') && !contents.includes('我参与了三组实验'));
+    else assert.equal(contents, original);
+  }
   await click('恢复为新版');
   await see('已保存到本机 · 第 3 版');
   assert.equal(await text.inputValue(), original.replace('\r', ''));
