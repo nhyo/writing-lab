@@ -199,6 +199,15 @@ const Revisions = (() => {
           zone.querySelector('textarea').focus();
         });
       $('rev-part').insertAdjacentHTML('afterend', '<button id="rev-model">模型修订选区</button>');
+      const gap = field.value.indexOf('【补写】');
+      if (gap !== -1) {
+        $('rev-model').insertAdjacentHTML('afterend', '<button id="rev-gap">选中下一处空缺</button>');
+        $('rev-gap').onclick = () => {
+          field.focus();
+          field.setSelectionRange(gap, gap + 4);
+          note.textContent = '已选空缺，请点击修改选区或模型修订选区。';
+        };
+      }
       $('rev-model').onclick = () =>
         run(async () => {
           const range = selection();
@@ -207,7 +216,7 @@ const Revisions = (() => {
             '局部修订',
             `<div class="prose">${slots.map((s) => esc(s.id + '　' + s.text)).join('<br>')}</div>
           <p>仅发送以上可改片段、修改要求和手填参考。其他正文和任务资料默认留在本机。</p>
-          <form id="rev-request"><label>修改要求<textarea name="instruction" rows="3" required maxlength="2000"></textarea></label>
+          <form id="rev-request"><label>修改要求<textarea name="instruction" rows="3" required maxlength="2000">${slots.every((x) => x.text === '【补写】') ? '按只读参考补写空缺，不重复关键句。缺少事实请保留【待核实】。' : ''}</textarea></label>
           <label>只读参考（可选）<textarea name="context" rows="3" maxlength="4000"></textarea></label>
           <div class="actions"><button type="button" id="rev-return">返回编辑</button><button class="primary">预览局部请求</button></div></form>`,
           );

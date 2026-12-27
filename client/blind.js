@@ -15,7 +15,7 @@ const Blind = (() => {
       list.map((r, i) => [r.id, '首稿 ' + (list.length - i) + ' · 任务 v' + r.revision]),
     );
     return `<section class="card"><h2>首稿盲评</h2>
- <p>选择同一任务版本的两份首稿，随机排列后隐藏组别。结果独立保存，原稿和个人档案不会改变。每对首稿只能揭晓一次。</p>
+ <p>选择同一任务版本的两份首稿，随机排列后隐藏组别。关键句稿取配对时已补完的版本。结果独立保存，原稿和个人档案不会改变。每对首稿只能揭晓一次。</p>
  ${
    list.length < 2
      ? '需要至少两份首稿。'
@@ -105,7 +105,7 @@ const Blind = (() => {
     panel(
       '盲评结果',
       `<h3>${votes[p.result.vote]}</h3><p>${esc(p.result.notes)}</p>
- <div class="note">${p.strict ? '范文、事实和已记录的配置相同，仅增加档案写法。' : '条件不同或记录不足，仅作探索性对照。'} 用时按编辑区获得焦点估计，未完成和超出计算预算的修改量显示为未测。</div>
+ <div class="note">${p.sampling ? '已记录的请求仅改变 ' + p.sampling + '，服务端实际采样过程不可见。' : p.strict ? '范文、事实和已记录的配置相同，仅增加档案写法。' : '条件不同或记录不足，仅作探索性对照。'} 用时按编辑区获得焦点估计，未完成和超出计算预算的修改量显示为未测。</div>
  <div class="grid">${p.arms
    .map((a, i) => {
      const r = p.result.arms[i];

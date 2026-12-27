@@ -48,7 +48,8 @@ function strict(a: Arm, b: Arm) {
 export function pairsFor(db: DatabaseSync, task: string) {
   return rows(
     db,
-    `SELECT p.id,p.created,p.revealed FROM experiment_pairs p JOIN writing_runs r ON r.output=p.first_version WHERE r.task_id=? ORDER BY p.rowid DESC`,
+    `SELECT p.id,p.created,p.revealed FROM experiment_pairs p JOIN document_versions v ON v.id=p.first_version
+    JOIN document_versions f ON f.document_id=v.document_id AND f.number=1 JOIN writing_runs r ON r.output=f.id WHERE r.task_id=? ORDER BY p.rowid DESC`,
     task,
   );
 }
@@ -60,7 +61,11 @@ function present(db: DatabaseSync, p: Pair) {
   const arms = [p.first_version, p.second_version].map((version) => {
     const body = getVersion(db, version).body;
     if (!result) return { body };
-    const a = one<Arm>(db, 'SELECT * FROM writing_runs WHERE output=?', version);
+    const a = one<Arm>(
+      db,
+      'SELECT r.* FROM writing_runs r JOIN document_versions f ON r.output=f.id JOIN document_versions v ON v.document_id=f.document_id WHERE v.id=?',
+      version,
+    );
     return {
       body,
       run: a.id,
@@ -70,7 +75,16 @@ function present(db: DatabaseSync, p: Pair) {
       usage: a.usage ? JSON.parse(a.usage) : null,
     };
   });
-  return { id: p.id, arms, result, ...(result ? { strict: !!p.strict } : {}) };
+  let sampling = '';
+  if (result) {
+    const [a, b] = arms;
+    if (a.settings.control && a.settings.control === b.settings.control && a.model === b.model) {
+      const values = [a.settings.experiment, b.settings.experiment].sort().join();
+      if (values === 'cold,warm') sampling = 'temperature';
+      if (values === 'full,narrow') sampling = 'top_p';
+    }
+  }
+  return { id: p.id, arms, result, ...(result ? { strict: !!p.strict, sampling } : {}) };
 }
 export function startPair(db: DatabaseSync, data: Fields) {
   return transaction(db, () => {
@@ -81,7 +95,18 @@ export function startPair(db: DatabaseSync, data: Fields) {
       a.id !== b.id && a.task_id === b.task_id && a.revision === b.revision,
       '请选择同一任务版本的两份不同首稿',
     );
-    const key = [a.id, b.id].sort().join('/');
+    for (const r of [a, b]) {
+      if (JSON.parse(r.settings).workflow === 'anchors') {
+        const current = one<{ current_id: string; body: string }>(
+          db,
+          'SELECT d.current_id,v.body FROM documents d JOIN document_versions v ON v.id=d.current_id JOIN document_versions f ON f.document_id=d.id WHERE f.id=?',
+          r.output,
+        );
+        ensure(!current.body.includes('【补写】'), '请先完成关键句补写');
+        r.output = current.current_id;
+      }
+    }
+    const key = [a.output, b.output].sort().join('/');
     const [left, right] = randomInt(2) ? [a, b] : [b, a];
     db.prepare(
       'INSERT OR IGNORE INTO experiment_pairs(id,pair_key,first_version,second_version,strict) VALUES(?,?,?,?,?)',

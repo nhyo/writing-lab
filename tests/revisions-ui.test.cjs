@@ -126,5 +126,16 @@ test('Chrome 修订历史、局部锁句、比较与恢复、窄屏', async (t) 
   await shot('blind-narrow');
   await click('提交并揭晓');
   await see('探索性对照');
+  await click('关闭');
+  await click('关键句补写');
+  await p.getByLabel('关键句和空缺').fill('原来如此。 【补写】到这里就结束了。');
+  await click('保存并锁定关键句');
+  await click('选中下一处空缺');
+  await click('修改选区');
+  assert.equal(await part.inputValue(), '【补写】');
+  await part.fill('经过反复核对。');
+  await click('保存新版');
+  await see('已保存到本机 · 第 2 版');
+  assert.equal(await text.inputValue(), '原来如此。 经过反复核对。到这里就结束了。');
   assert.deepEqual(errors, []);
 });

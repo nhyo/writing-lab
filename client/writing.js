@@ -1,5 +1,6 @@
 'use strict';
 const Writer = (() => {
+  const experiments = { cold: '温度 0.3', warm: '温度 0.9', narrow: 'Top-p 0.9', full: 'Top-p 1.0' };
   const assist = {
     offline: '仅本机，不调用模型',
     extract: '允许提取候选',
@@ -71,7 +72,7 @@ const Writer = (() => {
     return (
       headingBlock +
       `<div class="spread scene"><div class="row"><select id="writing-task" aria-label="选择写作任务">${data.tasks.map((t) => `<option value="${t.id}" ${task.id === t.id ? 'selected' : ''}>${esc(t.card.topic)}</option>`).join('')}</select>${tag(c.genre, 'good')}${tag('第 ' + task.revision + ' 版')}</div>
- <div class="row">${b('edit', '编辑任务')}${b('import', '导入成稿')}</div></div>
+ <div class="row">${b('edit', '编辑任务')}${b('import', '导入成稿')}${b('anchors', '关键句补写')}</div></div>
  <section class="card task-brief"><div class="spread"><h2>${esc(c.topic)}</h2>${tag(assist[c.assistance])}</div>
  <p>${esc([c.audience, c.purpose, '约 ' + c.length + ' 字'].filter(Boolean).join(' · '))}</p>
  ${c.outline ? `<div class="task-outline">${esc(c.outline)}</div>` : '<p>可在编辑任务中补充提纲、读者和写作要求。</p>'}
@@ -140,6 +141,13 @@ const Writer = (() => {
  }</section>`;
    })
    .join('')}
+ ${
+   purpose === 'draft'
+     ? `<details><summary>选词实验 · 可选</summary>
+ ${data.experiments.length ? select('experiment', '本次采样参数', Object.fromEntries([['', '默认 · 不指定'], ...data.experiments.map((x) => [x, experiments[x]])]), '') : '当前配置未开放实验，请选择官方 DeepSeek 并关闭思考模式。'}
+ <p>固定任务和来源，分别预览同一参数的两个值，到首稿盲评中对照。每次只发送一份请求。Flash 非思考模式仅支持温度实验。服务端内部采样过程无法直接核实。</p></details>`
+     : ''
+ }
  <div class="spread"><p>${allowed ? '预览在本机完成，最多 ' + data.maxInput + ' 个输入字符。' : '请先编辑任务，选择允许的协助范围。'}</p>${allowed ? b('preview', '核对发送内容', '', 'primary') : b('edit', '设置协助范围')}</div>`;
   }
   const result = (r) => state.documents.find((d) => d.id === r.document_id);
@@ -153,7 +161,7 @@ const Writer = (() => {
             r,
           ) => `<section class="card"><div class="spread"><h3>${modes[r.purpose]} · ${esc(r.card.topic)}</h3>${tag(status[r.state], r.state === 'done' ? 'good' : 'warn')}</div>
  <p>${stamp(r)} · 任务 v${r.revision} · ${esc(r.provider)} ${esc(r.returned_model || r.model)} ${r.purpose === 'draft' || r.purpose === 'import' ? '· ' + conditions[r.condition] : ''}</p>
- <p>${esc(r.summary)}${r.purpose !== 'import' ? ' · 输入 / 输出 token　' + (r.usage?.input ?? '未知') + ' / ' + (r.usage?.output ?? '未知') : ''}</p>
+ <p>${r.settings.experiment ? tag(experiments[r.settings.experiment]) : ''}${esc(r.summary)}${r.purpose !== 'import' ? ' · 输入 / 输出 token　' + (r.usage?.input ?? '未知') + ' / ' + (r.usage?.output ?? '未知') : ''}</p>
  ${r.output ? `<p>${esc(ReviewUI.reportText(result(r)))}　·　本机自检 ${esc(result(r)?.label || '未自检')}</p><div class="actions">${button('revise', '修订历史稿', r.document_id, 'primary')}${b('review', '核对成稿', r.id)}${openDoc(r.document_id, '打开历史稿')}${button('delete', '删除历史稿', r.document_id, 'danger')}${b('export', '导出正文', r.id)}</div>` : r.state === 'done' && ['draft', 'import'].includes(r.purpose) ? '<p>历史稿已删除。</p>' : ''}
  <details><summary>任务与来源 · ${r.sources.length} 项</summary><p>${esc([r.card.audience, r.card.purpose, r.card.outline, r.card.facts, r.card.constraints, r.card.references].filter(Boolean).join(' · '))}</p>
  ${r.sources.map((s) => `<p>${s.slot} · ${kinds[s.kind]} ${s.rule_revision ? '规则 v' + s.rule_revision : ''} ${s.kind === 'statistics' ? r.statistics.map((m) => button('source', title(m.document_id), [m.document_id, m.version_id].join(','), 'link')).join('、') : s.document_id ? button('source', title(s.document_id), [s.document_id, s.version_id, s.segment_id].join(','), 'link') : s.preference ? esc(JSON.parse(s.preference)[1]) + ' v' + JSON.parse(s.preference)[2] : esc(state.materials.find((m) => m.id === s.material_id)?.title)}</p>`).join('')}
@@ -213,9 +221,46 @@ const Writer = (() => {
       });
     };
   }
+  function anchors() {
+    panel(
+      '关键句补写',
+      `<form id="anchors-form"><p>先写确定保留的关键句，用【补写】标记空缺，最多 12 处。其余文字自动锁定。</p>
+     ${area('body', '关键句和空缺', task.card.outline || '', 9)}<button type="button" id="insert-gap">插入空缺</button>
+     <p id="gap-count"></p><p>保存仅在本机进行。可逐处手改，或单独预览、授权模型补写。锁定文字不会自动外发。</p>
+     <button class="primary">保存并锁定关键句</button></form>`,
+    );
+    const form = $('anchors-form'),
+      field = form.querySelector('textarea');
+    const update = () => {
+      const n = field.value.split('【补写】').length - 1;
+      $('gap-count').textContent =
+        `${n} 处空缺 · 若每处调用一次，共 ${n} 次，输出上限合计 ${n * 4096} token。输入及实际费用另计。`;
+    };
+    field.oninput = update;
+    update();
+    $('insert-gap').onclick = () => {
+      field.setRangeText('【补写】', field.selectionStart, field.selectionEnd, 'end');
+      dirty = true;
+      update();
+      field.focus();
+    };
+    form.onsubmit = (e) => {
+      e.preventDefault();
+      run(async () => {
+        const r = await api('writing/import', { ...taskInfo(), anchors: true, body: field.value });
+        tab = 'history';
+        await refresh();
+        await Revisions.open(r.id);
+      });
+    };
+  }
   async function prepare() {
     const keys = [...document.querySelectorAll('[name=writing-source]:checked')].map((x) => x.value);
-    preview = await api('writing/preview', { ...query(), keys });
+    preview = await api('writing/preview', {
+      ...query(),
+      keys,
+      experiment: document.querySelector('[name=experiment]')?.value,
+    });
     const p = preview;
     panel(
       '核对发送内容',
@@ -293,6 +338,8 @@ const Writer = (() => {
         return editor(task.card);
       case 'import':
         return manual();
+      case 'anchors':
+        return anchors();
       case 'mode':
         purpose = v;
         options = await api('writing/options', query());

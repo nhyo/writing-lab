@@ -4,6 +4,8 @@ export type RequestBody = {
   messages: { role: 'system' | 'user'; content: string }[];
   max_tokens: number;
   stream: false;
+  temperature?: number;
+  top_p?: number;
   thinking?: { type: 'disabled' | 'enabled' };
   response_format?: { type: 'json_object' };
 };

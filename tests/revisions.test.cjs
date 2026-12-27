@@ -77,6 +77,57 @@ test('R01 历史稿追加、过期写入、恢复、跨文章隔离和重启', (
     reopened.db.close();
   }
 });
+test('R09 确认每次采样、能力分流、参数指纹与关键句保护', async (t) => {
+  const { provider, db, docs, card, writing, sent } = setup(t);
+  const query = { task: card.id, revision: 1, purpose: 'draft', keys: [] };
+  const preview = (experiment) => writing.preview({ ...query, experiment });
+  assert.throws(() => preview('cold'));
+  Object.assign(provider, {
+    baseUrl: 'https://api.deepseek.com',
+    model: 'deepseek-flash',
+    thinking: 'disabled',
+    reply: () => '我发现了问题。',
+  });
+  assert.throws(() => preview('full'));
+  provider.thinking = 'enabled';
+  assert.throws(() => preview('cold'));
+  provider.thinking = 'disabled';
+  const a = preview('cold'),
+    b = preview('warm');
+  assert.deepEqual({ ...a.request, temperature: 0.9 }, b.request);
+  assert.equal(a.request.temperature, 0.3);
+  const send = (p) => writing.send({ ticket: p.ticket, confirm: true, purpose: 'draft' });
+  await send(a);
+  await assert.rejects(() => send(a));
+  await send(b);
+  assert.equal(sent.length, 2);
+  const runs = writing.history(card.id);
+  assert.notEqual(runs[0].settings.comparison, runs[1].settings.comparison);
+  const pair = startPair(db, { a: runs[0].id, b: runs[1].id });
+  const arm = { text: '完成', ms: 30, complete: true, errors: 0, actions: 2 };
+  assert.equal(finishPair(db, { id: pair.id, vote: 'left', arms: [arm, arm] }).sampling, 'temperature');
+  provider.model = 'deepseek-v4-pro';
+  assert.equal(preview('full').request.top_p, 1);
+  assert.equal(preview('narrow').request.top_p, 0.9);
+  assert.throws(() => writing.manual({ ...query, anchors: true, body: '没有空缺。' }));
+  const anchor = writing.manual({ ...query, anchors: true, body: '开始。 【补写】结束。' });
+  const v = revisionView(docs, anchor.id);
+  const key = writing.history(card.id)[0].id;
+  assert.equal(v.locks.length, 2);
+  assert.throws(() => startPair(db, { a: key, b: runs[0].id }), /补写/);
+  reviseDraft(docs, anchor.id, {
+    base: v.version.id,
+    revision: v.doc.revision,
+    action: 'patch',
+    start: 0,
+    end: v.version.body.length,
+    values: ['过程。'],
+  });
+  const final = revisionView(docs, anchor.id).version.body;
+  assert.equal(final, '开始。 过程。结束。');
+  assert.ok(startPair(db, { a: key, b: runs[0].id }).arms.some((a) => a.body === final));
+  assert.equal(sent.length, 2);
+});
 const { burden, startPair, finishPair, pairsFor } = require('../dist/services/pairs');
 test('R08 盲评位置固定、首稿冻结、揭晓一次、删除联动', (t) => {
   const { db, manual, writing, card, save, id, docs } = setup(t);

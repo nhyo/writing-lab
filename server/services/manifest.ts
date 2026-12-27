@@ -4,14 +4,38 @@ import type { Provider, RequestBody } from './provider';
 import { prompts } from './extraction';
 import type { Documents } from './documents';
 import { task } from './tasks';
+import { deepSeekUrl } from './provider';
 
-export type Selection = { task: string; revision: number; purpose: Purpose; keys: string[] };
+export type Selection = {
+  task: string;
+  revision: number;
+  purpose: Purpose;
+  keys: string[];
+  experiment?: string;
+};
+const variants: Record<string, Partial<RequestBody>> = {
+  cold: { temperature: 0.3 },
+  warm: { temperature: 0.9 },
+  narrow: { top_p: 0.9 },
+  full: { top_p: 1 },
+};
+export function experiments(provider: Provider) {
+  if (provider.baseUrl !== deepSeekUrl || provider.thinking !== 'disabled') return [];
+  if (provider.model === 'deepseek-flash') return ['cold', 'warm'];
+  if (provider.model === 'deepseek-v4-pro') return Object.keys(variants);
+  return [];
+}
 export const maxInput = 16000;
 export function prepare(docs: Documents, provider: Provider, s: Selection) {
   const current = task(docs.db, s.task);
   const { card } = current;
   ensure(current.revision === s.revision, '任务已变化，请重新预览');
   const draft = s.purpose === 'draft';
+  const experiment = s.experiment || '';
+  ensure(
+    !experiment || (draft && experiments(provider).includes(experiment)),
+    '当前模型、思考模式或用途不支持所选实验',
+  );
   ensure(
     card.assistance === 'both' || card.assistance === (draft ? 'draft' : 'extract'),
     '任务未允许这项模型协助',
@@ -46,6 +70,7 @@ export function prepare(docs: Documents, provider: Provider, s: Selection) {
       }
     : sources.map((v, i) => ({ slot: 'S' + (i + 1), text: v.text }));
   const request: RequestBody = {
+    ...(experiment ? variants[experiment] : {}),
     model: provider.model,
     ...(provider.thinking === 'default' ? {} : { thinking: { type: provider.thinking ?? 'disabled' } }),
     stream: false,
@@ -77,10 +102,23 @@ export function prepare(docs: Documents, provider: Provider, s: Selection) {
       provider.model,
       request.thinking,
       request.max_tokens,
+      experiment,
       requirements,
       examples,
       facts,
     ]),
   );
-  return { request, size, sources, fingerprint, condition, comparison, current };
+  const control = digest(
+    JSON.stringify([
+      s.task,
+      current.revision,
+      provider.baseUrl,
+      provider.model,
+      request.thinking,
+      request.max_tokens,
+      request.messages,
+      sources,
+    ]),
+  );
+  return { request, size, sources, fingerprint, condition, comparison, current, experiment, control };
 }

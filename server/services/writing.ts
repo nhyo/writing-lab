@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import {ModelRevisions} from './model-revisions';
+import { ModelRevisions } from './model-revisions';
 import { transaction } from '../db/connection';
 import { InputError, ensure, string, choice, rows, type Fields } from './common';
 import { required } from './decisions';
@@ -7,7 +7,9 @@ import type { Documents } from './documents';
 import { saveTask, task, tasks, type Task } from './tasks';
 import { match, purposes, type Source } from './matching';
 import { DeepSeek, type Provider, type Result } from './provider';
-import { prepare, maxInput, type Selection } from './manifest';
+import { prepare, maxInput, experiments, type Selection } from './manifest';
+import { setLock } from './locks';
+import { getVersion } from './common';
 import { extract } from './extraction';
 
 type Run = {
@@ -22,7 +24,7 @@ type Run = {
 };
 type Ticket = { revision?: number; selection: Selection; expires: number; fingerprint: string };
 export class Writing {
-  readonly revisions:ModelRevisions;
+  readonly revisions: ModelRevisions;
   private tickets = new Map<string, Ticket>();
   private pending = new Map<string, AbortController>();
   constructor(
@@ -30,7 +32,7 @@ export class Writing {
     private provider: Provider = new DeepSeek(),
     private timeout = 90000,
   ) {
-    this.revisions=new ModelRevisions(docs,provider,timeout);
+    this.revisions = new ModelRevisions(docs, provider, timeout);
     this.db
       .prepare(
         "UPDATE writing_runs SET state='interrupted',summary='服务中断，未自动重试' WHERE state='running'",
@@ -47,7 +49,12 @@ export class Writing {
   }
   list() {
     const { name, model, configured, baseUrl, thinking } = this.provider;
-    return { tasks: tasks(this.db), provider: { name, model, configured, baseUrl, thinking }, maxInput };
+    return {
+      tasks: tasks(this.db),
+      provider: { name, model, configured, baseUrl, thinking },
+      maxInput,
+      experiments: experiments(this.provider),
+    };
   }
   save(data: Fields) {
     return saveTask(this.db, data);
@@ -91,6 +98,7 @@ export class Writing {
       revision: data.revision,
       purpose: choice(data.purpose, purposes),
       keys: data.keys.map((x) => string(x, '', 1000)),
+      experiment: string(data.experiment),
     };
     const plan = prepare(this.docs, this.provider, selection);
     const now = Date.now();
@@ -155,7 +163,27 @@ export class Writing {
         )
         .run(id, t.id, t.revision, condition);
       ensure(typeof data.body === 'string');
-      return this.archive(id, t, data.body, condition === 'unknown' ? 'unknown' : 'ai');
+      const archived = this.archive(id, t, data.body, condition === 'unknown' ? 'unknown' : 'ai');
+      if (data.anchors === true) {
+        const base = getVersion(this.db, archived.version);
+        const gaps = [...base.body.matchAll(/【补写】/g)];
+        ensure(
+          gaps.length > 0 && gaps.length <= 12 && base.body.replaceAll('【补写】', '').trim(),
+          '请保留关键句，并插入 1 至 12 个【补写】',
+        );
+        let start = 0;
+        for (const gap of gaps) {
+          ensure(!start || gap.index! > start, '相邻空缺请合并');
+          if (start < gap.index!) setLock(this.docs, base, { action: 'lock', start, end: gap.index });
+          start = gap.index! + gap[0].length;
+        }
+        if (start < base.body.length)
+          setLock(this.docs, base, { action: 'lock', start, end: base.body.length });
+        this.db
+          .prepare("UPDATE writing_runs SET settings=?,summary='关键句补写 · 锚点已锁定' WHERE id=?")
+          .run(JSON.stringify({ workflow: 'anchors', gaps: gaps.length }), id);
+      }
+      return archived;
     });
   }
   private saveSource(id: string, s: Source, i: number) {
@@ -202,6 +230,10 @@ export class Writing {
         thinking: p.request.thinking?.type ?? 'default',
         baseUrl: this.provider.baseUrl,
         promptVersion: 1,
+        experiment: p.experiment,
+        control: p.control,
+        temperature: p.request.temperature,
+        top_p: p.request.top_p,
       };
       this.db
         .prepare(
