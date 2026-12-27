@@ -1,12 +1,21 @@
 {
   "name": "writing-lab",
   "private": true,
-  "description": "离线个人写作风格与修订分析工具",
+  "description": "本机个人文库与离线写作风格分析工具",
+  "engines": { "node": ">=24.14.0" },
   "scripts": {
-    "test": "node --test tests/engine.test.js tests/browser.test.cjs",
+    "build": "tsc",
+    "check": "tsc --noEmit",
+    "start": "npm run build && node dist/main.js",
+    "test": "npm run build && node --test tests/*.test.js tests/*.test.cjs",
     "test:engine": "node --test tests/engine.test.js"
   },
   "devDependencies": {
-    "playwright-core": "1.66.1"
+    "@types/node": "24.19.5",
+    "playwright-core": "1.66.1",
+    "typescript": "5.9.3"
+  },
+  "dependencies": {
+    "fastify": "5.12.10"
   }
 }

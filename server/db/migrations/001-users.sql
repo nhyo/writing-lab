@@ -1,0 +1,5 @@
+CREATE TABLE users (
+  user_id TEXT PRIMARY KEY,
+  native_language TEXT NOT NULL DEFAULT 'zh-CN',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+) STRICT;
