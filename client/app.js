@@ -16,7 +16,13 @@ const origins = {
 const languages = { 'zh-CN': '中文', en: '英文', und: '语言待定' };
 const verification = { candidate: '待核实', verified: '已核实', conflict: '存在冲突' };
 const statuses = { waiting: '未分析', done: '已完成', excluded: '已排除' };
-const pages = { library: '我的文章', profiles: '写作风格', materials: '个人素材', legacy: '旧实验' };
+const pages = {
+  library: '我的文章',
+  profiles: '写作风格',
+  materials: '个人素材',
+  legacy: '旧实验',
+  baseline: '检测基线',
+};
 const tag = (s, cls = '') => `<span class="tag ${cls}">${esc(s)}</span>`;
 const button = (act, label, value = '', cls = '') =>
   `<button type="button" class="${cls}" data-act="${act}" data-value="${esc(value)}">${esc(label)}</button>`;
@@ -97,6 +103,7 @@ window.onbeforeunload = (e) => {
 async function refresh() {
   state = await api('library');
   if (page === 'profiles') await StyleLab.load();
+  if (page === 'baseline') await Baseline.load();
   render();
 }
 function heading(description, actions = '') {
@@ -119,7 +126,8 @@ function render() {
   const warning = state.pending
     ? `<div class="note">还有 ${state.pending} 份原件待清理。 ${button('cleanup', '重试清理')}</div>`
     : '';
-  $('app').innerHTML = warning + { library, profiles, materials, legacy }[page]();
+  $('app').innerHTML =
+    warning + { library, profiles, materials, legacy, baseline: Baseline.dashboard }[page]();
   if (page === 'library') {
     for (const id of ['query', 'genre', 'status']) $(id).oninput = filter;
     filter();
@@ -298,7 +306,7 @@ async function open(id, version = '', focus = '') {
   <details><summary>版本记录 · ${versions.length}</summary>${versions.map((r) => `<div class="spread piece">${button('version', '第 ' + r.number + ' 版', r.id, 'link')}<small>${r.created_at} UTC</small></div>`).join('')}</details>
   <div class="prose">${esc(v.body)}</div>
   <details id="segments"><summary>逐句查看 · 证据与排除范围</summary><div id="pieces"></div></details>
-  ${current ? `<div class="actions">${button('delete', '彻底删除文章', '', 'danger')}</div>` : ''}`,
+    <div class="actions">${button('check-log', '录入 GPTZero 结果', v.id)}${current ? button('delete', '彻底删除文章', '', 'danger') : ''}</div>`,
   );
   const renderPieces = () => {
     if ($('pieces').childElementCount) return;
@@ -443,6 +451,7 @@ document.addEventListener('click', (e) => {
       return;
     }
     if (act.startsWith('style-')) return StyleLab.handle(act.slice(6), v);
+    if (act.startsWith('check-')) return Baseline.handle(act.slice(6), v);
     switch (act) {
       case 'close':
         if (discard()) modal.close();
@@ -518,7 +527,7 @@ document.addEventListener('click', (e) => {
         const info = await api(path + '/impact');
         if (
           confirm(
-            `彻底删除《${detail.doc.title}》的 ${info.versions} 个版本、${info.files} 份原件引用及相关统计？\n影响 ${info.related.length} 条文章关系和 ${info.materials.length} 条素材。${info.materials.map((m) => m.title).join('、')}\n将移除 ${info.snapshots} 份快照中的来源引用及 ${info.reviews} 个规则版本中的关联标注。相关实验备注也将清除。仅有此来源的素材将删除，共享素材需重新核实。此操作无法撤销。`,
+            `彻底删除《${detail.doc.title}》的 ${info.versions} 个版本、${info.files} 份原件引用及相关统计？\n影响 ${info.related.length} 条文章关系和 ${info.materials.length} 条素材。${info.materials.map((m) => m.title).join('、')}\n将移除 ${info.snapshots} 份快照中的来源引用及 ${info.reviews} 个规则版本中的关联标注。同时移除 ${info.checks} 条检测记录。相关实验备注也将清除。仅有此来源的素材将删除，共享素材需重新核实。此操作无法撤销。`,
           )
         ) {
           const result = await api(path, { key: info.key }, 'DELETE');

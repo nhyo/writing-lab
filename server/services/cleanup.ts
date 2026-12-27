@@ -62,11 +62,27 @@ export function impact(docs: Documents, id: string) {
  JOIN document_versions v ON v.id=s.version_id WHERE v.document_id=? ORDER BY rule_id,revision`,
     )
     .all(id);
+  const checks = db
+    .prepare(
+      'SELECT b.version_id,b.revision,c.id FROM baseline_samples b JOIN document_versions v ON b.version_id=v.id LEFT JOIN external_checks c ON c.version_id=v.id WHERE v.document_id=? ORDER BY b.version_id,c.id',
+    )
+    .all(id);
   const key = digest(
-    JSON.stringify([doc.revision, versions, materials, related, imports, refs, snapshots, reviews]),
+    JSON.stringify([
+      doc.revision,
+      versions,
+      materials,
+      related,
+      imports,
+      refs,
+      snapshots,
+      reviews,
+      checks,
+    ]),
   );
   return {
     key,
+    checks: checks.filter((x) => x.id).length,
     versions: versions.length,
     snapshots: snapshots.length,
     reviews: reviews.length,

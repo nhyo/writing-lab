@@ -215,7 +215,10 @@ test('S10 从第二版数据库直接升级，保留首句排除、素材修订�
     const store = openStore(dir);
     try {
       assert.equal(store.user, 'author');
-      assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 6);
+      assert.equal(
+        store.db.prepare('PRAGMA user_version').get().user_version,
+        fs.readdirSync('server/db/migrations').filter((f) => f.endsWith('.sql')).length,
+      );
       const version = store.db.prepare('SELECT * FROM document_versions').get();
       assert.equal(version.style_rev, 2);
       assert.equal(version.material_rev, 3);

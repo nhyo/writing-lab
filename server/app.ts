@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { InputError, fields, string } from './services/common';
 import { styleView, styleChange } from './services/style';
 import { Documents } from './services/documents';
+import { baseline, record } from './services/baseline';
 import { Materials } from './services/materials';
 import { profiles, upgradeStatistics } from './services/analysis';
 import { experiments, importLegacy } from './services/legacy';
@@ -59,6 +60,7 @@ export function buildApp(folder?: string) {
   for (const [url, path, type] of [
     ['/', 'client/index.html', 'text/html'],
     ['/style.js', 'client/style.js', 'text/javascript'],
+    ['/baseline.js', 'client/baseline.js', 'text/javascript'],
     ['/app.js', 'client/app.js', 'text/javascript'],
     ['/style.css', 'client/style.css', 'text/css'],
     ['/files.js', 'web/files.js', 'text/javascript'],
@@ -68,6 +70,8 @@ export function buildApp(folder?: string) {
     );
   app.post('/api/style/view', async (req) => styleView(store.db, fields(req.body)));
   app.post('/api/style/change', async (req) => styleChange(store.db, fields(req.body)));
+  app.get('/api/baseline', async () => baseline(store.db));
+  app.post('/api/baseline', async (req) => record(store.db, fields(req.body)));
   app.get('/api/library', async () => ({
     documents: docs.list(),
     profiles: profiles(store.db),
