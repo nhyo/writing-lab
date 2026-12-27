@@ -77,6 +77,69 @@ test('R01 历史稿追加、过期写入、恢复、跨文章隔离和重启', (
     reopened.db.close();
   }
 });
+test('R04 只发选中片段、逐项采纳，确认唯一，拒绝无效或过期响应', async (t) => {
+  const { id, stamp, writing, save, provider, sent, view } = setup(t, '私人甲。固定。私人乙。');
+  const m = writing.revisions;
+  save({ action: 'lock', start: 4, end: 7 });
+  const preview = () => m.preview(id, { ...stamp(), start: 2, end: 9, instruction: '精简' });
+  const send = (p) => m.send({ ticket: p.ticket, confirm: true });
+  const p = preview();
+  assert.ok(!JSON.stringify(p.request).includes('固定'));
+  assert.ok(!JSON.stringify(p.request).includes('私人甲'));
+  await assert.rejects(() => m.send({ ticket: p.ticket }));
+  assert.equal(sent.length, 0);
+  for (const edits of [
+    [],
+    [
+      { id: 'E1', text: 'a' },
+      { id: 'E1', text: 'b' },
+    ],
+    [
+      { id: 'E3', text: 'a' },
+      { id: 'E2', text: 'b' },
+    ],
+    [
+      { id: 'E1', text: '' },
+      { id: 'E2', text: 'b' },
+    ],
+  ]) {
+    provider.reply = () => JSON.stringify({ edits });
+    await assert.rejects(() => send(preview()), /编号/);
+  }
+  provider.reply = () =>
+    JSON.stringify({
+      edits: [
+        { id: 'E2', text: '新' },
+        { id: 'E1', text: '甲乙。' },
+      ],
+    });
+  const stale = preview();
+  await send(stale);
+  provider.revision++;
+  assert.throws(() => m.apply({ ticket: stale.ticket, accepted: ['E1'] }), /变化/);
+  await assert.rejects(() => send(p), /变化/);
+  const q = preview();
+  await send(q);
+  assert.deepEqual(sent.at(-1), q.request);
+  await assert.rejects(() => send(q));
+  assert.equal(view().versions.length, 1);
+  const apply = () => m.apply({ ticket: q.ticket, accepted: ['E1'] });
+  apply();
+  assert.equal(view().version.body, '私人甲乙。固定。私人乙。');
+  assert.throws(apply);
+  const late = preview();
+  provider.reply = () => {
+    save({ action: 'unlock', start: 5, end: 8 });
+    return '{"edits":[]}';
+  };
+  await assert.rejects(() => send(late), /更新/);
+  const stop = preview();
+  provider.reply = () => new Promise(() => {});
+  const result = send(stop);
+  m.cancel(stop.ticket);
+  await assert.rejects(() => result, /取消/);
+  assert.equal(view().versions.length, 2);
+});
 const { changes, fromTextarea } = require('../dist/services/changes');
 test('R02 差异可逆、移动歧义、长文降级和 CRLF', () => {
   for (const [a, b] of [

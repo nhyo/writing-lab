@@ -148,6 +148,31 @@ const Revisions = (() => {
           };
           zone.querySelector('textarea').focus();
         });
+      $('rev-part').insertAdjacentHTML('afterend', '<button id="rev-model">模型修订选区</button>');
+      $('rev-model').onclick = () =>
+        run(async () => {
+          const range = selection();
+          const { slots } = await api(path, { ...stamp, ...range, action: 'slots' });
+          panel(
+            '局部修订',
+            `<div class="prose">${slots.map((s) => esc(s.id + '　' + s.text)).join('<br>')}</div>
+          <p>仅发送以上可改片段、修改要求和手填参考。其他正文和任务资料默认留在本机。</p>
+          <form id="rev-request"><label>修改要求<textarea name="instruction" rows="3" required maxlength="2000"></textarea></label>
+          <label>只读参考（可选）<textarea name="context" rows="3" maxlength="4000"></textarea></label>
+          <div class="actions"><button type="button" id="rev-return">返回编辑</button><button class="primary">预览局部请求</button></div></form>`,
+          );
+          $('rev-return').onclick = () => {
+            if (discard()) run(() => open(id));
+          };
+          $('rev-request').onsubmit = (e) => {
+            e.preventDefault();
+            const form = Object.fromEntries(new FormData(e.target));
+            run(async () => {
+              const p = await api(path + '/preview', { ...stamp, ...range, ...form });
+              await modelPreview(p, () => open(id), reload);
+            });
+          };
+        });
     }
     async function reload(result) {
       dirty = false;
@@ -173,6 +198,56 @@ const Revisions = (() => {
                 : { action: 'restore', version: v.id }),
           }),
         );
+      });
+  }
+  async function modelPreview(p, back, reload) {
+    const { ticket } = p;
+    const call = (method, extra = {}) => api('revisions/model/' + method, { ticket, ...extra });
+    const reject = () =>
+      run(async () => {
+        await call('cancel');
+        await back();
+      });
+    panel(
+      '确认局部请求',
+      `<p>${esc(p.provider)} · ${esc(p.baseUrl)} · 输出上限 ${p.request.max_tokens} token</p><div class="request-preview"><pre>${esc(JSON.stringify(p.request, null, 2))}</pre></div>
+      ${p.configured ? '<label><input type="checkbox" id="rev-consent">仅授权这一次局部修订，可能产生费用。取消无法收回已发内容。</label>' : '请先配置模型密钥。'}
+      <div class="actions"><button id="rev-reject">取消外发</button>${p.configured ? '<button class="primary" id="rev-send">发送局部请求</button>' : ''}</div>`,
+    );
+    $('rev-reject').onclick = reject;
+    if (!p.configured) return;
+    $('rev-send').onclick = () =>
+      run(async () => {
+        if (!$('rev-consent').checked) throw Error('请先确认本次授权');
+        panel(
+          '正在等待局部建议',
+          '<p>不会自动重试。已发送的请求可能计费。</p><button id="rev-stop">取消请求</button>',
+        );
+        $('rev-stop').onclick = () => call('cancel').catch((e) => message(e.message));
+        let reply;
+        try {
+          reply = await call('send', { confirm: true });
+        } catch (e) {
+          await back();
+          throw e;
+        }
+        panel(
+          '核对局部建议',
+          `<p>勾选要采纳的片段。未勾选部分保留原文。输出 token　${reply.usage?.output ?? '未知'}</p>
+        ${reply.edits.map((x) => `<section class="card"><label><input type="checkbox" name="take" value="${x.id}">采纳 ${x.id}</label><div class="prose"><del>${esc(x.before)}</del><br><ins>${esc(x.after || '删除此片段')}</ins></div></section>`).join('')}
+        <div class="actions"><button id="rev-reject">全部拒绝</button><button class="primary" id="rev-apply">采纳并保存</button></div>`,
+        );
+        $('rev-reject').onclick = reject;
+        $('rev-apply').onclick = () =>
+          run(async () => {
+            const accepted = [...document.querySelectorAll('[name=take]:checked')].map((x) => x.value);
+            if (
+              reply.edits.some((x) => !x.after && accepted.includes(x.id)) &&
+              !confirm('所选建议将删除文字，继续？')
+            )
+              return;
+            await reload(await call('apply', { accepted }));
+          });
       });
   }
   return { open };

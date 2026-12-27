@@ -37,42 +37,48 @@ export function revisionView(docs: Documents, id: string, version?: string) {
 }
 
 export function reviseDraft(docs: Documents, id: string, data: Fields) {
-  return transaction(docs.db, () => {
-    const { doc, base } = currentDraft(docs, id, data);
-    const action = choice(data.action, ['edit', 'restore', 'lock', 'unlock', 'slots', 'patch'] as const);
-    if (action === 'lock' || action === 'unlock') return setLock(docs, base, data);
-    if (action === 'slots') return { slots: slotsFor(docs, base, data) };
-    const patch = action === 'patch' ? assemble(docs, base, data) : null;
-    const prior = action === 'restore' ? getVersion(docs.db, string(data.version)) : null;
-    if (prior) ensure(prior.document_id === id && prior.id !== base.id, '请选择本篇的其他版本');
-    const locks = patch?.locks ?? locksFor(docs, base);
-    let body = prior?.body ?? patch?.body ?? data.body;
-    if (!patch && locks.length)
-      ensure(
-        prior &&
-          locks.every((l) => prior.body.slice(l.start, l.end) === base.body.slice(l.start, l.end)),
-        '请先解锁，或使用选区修改',
-      );
-    if (action === 'edit' && data.textarea && typeof body === 'string') {
-      ensure(body.length <= 100000);
-      body = fromTextarea(base.body, body);
-    }
+  return transaction(docs.db, () => commitDraft(docs, id, data));
+}
+export function commitDraft(
+  docs: Documents,
+  id: string,
+  data: Fields,
+  actor: 'model' | 'author' = 'author',
+) {
+  ensure(docs.db.isTransaction);
+  const { doc, base } = currentDraft(docs, id, data);
+  const action = choice(data.action, ['edit', 'restore', 'lock', 'unlock', 'slots', 'patch'] as const);
+  if (action === 'lock' || action === 'unlock') return setLock(docs, base, data);
+  if (action === 'slots') return { slots: slotsFor(docs, base, data) };
+  const patch = action === 'patch' ? assemble(docs, base, data) : null;
+  const prior = action === 'restore' ? getVersion(docs.db, string(data.version)) : null;
+  if (prior) ensure(prior.document_id === id && prior.id !== base.id, '请选择本篇的其他版本');
+  const locks = patch?.locks ?? locksFor(docs, base);
+  let body = prior?.body ?? patch?.body ?? data.body;
+  if (!patch && locks.length)
     ensure(
-      typeof body === 'string' &&
-        body.trim() &&
-        body.length <= 100000 &&
-        !body.includes('\0') &&
-        !/[\uD800-\uDFFF]/u.test(body),
-      '正文不能为空、含无效字符或超过 10 万个 UTF-16 单位',
+      prior && locks.every((l) => prior.body.slice(l.start, l.end) === base.body.slice(l.start, l.end)),
+      '请先解锁，或使用选区修改',
     );
-    ensure(prior || body !== base.body, '正文没有变化');
-    const version = docs.append(id, body, doc.origin, null, prior?.id ?? null);
-    for (const l of locks)
-      docs.db.prepare('INSERT INTO locked_ranges VALUES(?,?,?)').run(version, l.start, l.end);
-    docs.db
-      .prepare('UPDATE documents SET revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=?')
-      .run(id);
-    docs.event(id, 'history-' + action);
-    return { id, version };
-  });
+  if (action === 'edit' && data.textarea && typeof body === 'string') {
+    ensure(body.length <= 100000);
+    body = fromTextarea(base.body, body);
+  }
+  ensure(
+    typeof body === 'string' &&
+      body.trim() &&
+      body.length <= 100000 &&
+      !body.includes('\0') &&
+      !/[\uD800-\uDFFF]/u.test(body),
+    '正文不能为空、含无效字符或超过 10 万个 UTF-16 单位',
+  );
+  ensure(prior || body !== base.body, '正文没有变化');
+  const version = docs.append(id, body, doc.origin, null, prior?.id ?? null);
+  for (const l of locks)
+    docs.db.prepare('INSERT INTO locked_ranges VALUES(?,?,?)').run(version, l.start, l.end);
+  docs.db
+    .prepare('UPDATE documents SET revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=?')
+    .run(id);
+  docs.event(id, 'history-' + (actor === 'model' ? 'model' : action));
+  return { id, version };
 }

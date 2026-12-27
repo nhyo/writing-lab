@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import {ModelRevisions} from './model-revisions';
 import { transaction } from '../db/connection';
 import { InputError, ensure, string, choice, rows, type Fields } from './common';
 import { required } from './decisions';
@@ -21,6 +22,7 @@ type Run = {
 };
 type Ticket = { revision?: number; selection: Selection; expires: number; fingerprint: string };
 export class Writing {
+  readonly revisions:ModelRevisions;
   private tickets = new Map<string, Ticket>();
   private pending = new Map<string, AbortController>();
   constructor(
@@ -28,6 +30,7 @@ export class Writing {
     private provider: Provider = new DeepSeek(),
     private timeout = 90000,
   ) {
+    this.revisions=new ModelRevisions(docs,provider,timeout);
     this.db
       .prepare(
         "UPDATE writing_runs SET state='interrupted',summary='服务中断，未自动重试' WHERE state='running'",
@@ -38,6 +41,7 @@ export class Writing {
     return this.docs.db;
   }
   close() {
+    this.revisions.close();
     for (const controller of this.pending.values()) controller.abort();
     this.tickets.clear();
   }

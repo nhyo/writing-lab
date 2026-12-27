@@ -93,6 +93,18 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
     });
   }
   const id = (req: FastifyRequest) => string(fields(req.params).id);
+  route('POST', '/api/revisions/:id/preview', ({ writing }, req) =>
+    writing.revisions.preview(id(req), fields(req.body)),
+  );
+  route('POST', '/api/revisions/model/send', ({ writing }, req) =>
+    writing.revisions.send(fields(req.body)),
+  );
+  route('POST', '/api/revisions/model/apply', ({ writing }, req) =>
+    writing.revisions.apply(fields(req.body)),
+  );
+  route('POST', '/api/revisions/model/cancel', ({ writing }, req) =>
+    writing.revisions.cancel(string(fields(req.body).ticket)),
+  );
   route('POST', '/api/revisions/:id/diff', ({ docs }, req) =>
     compareVersions(docs, id(req), fields(req.body)),
   );

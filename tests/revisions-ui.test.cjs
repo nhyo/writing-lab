@@ -84,5 +84,16 @@ test('Chrome 修订历史、局部锁句、比较与恢复、窄屏', async (t) 
   await click('恢复为新版');
   await see('已保存到本机 · 第 3 版');
   assert.equal(await text.inputValue(), original.replace('\r', ''));
+  await choose(10, 23);
+  await click('模型修订选区');
+  await p.getByLabel('修改要求').fill('换个说法');
+  await click('预览局部请求');
+  await p.locator('#rev-consent').check();
+  await click('发送局部请求');
+  await p.getByLabel('采纳 E1').check();
+  await click('采纳并保存');
+  await see('已保存到本机 · 第 4 版');
+  assert.ok((await text.inputValue()).endsWith('我打开了实验记录。'));
+  assert.equal(sent.length, 1);
   assert.deepEqual(errors, []);
 });
