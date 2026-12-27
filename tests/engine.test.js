@@ -2,6 +2,13 @@
 const test=require('node:test');
 const assert=require('node:assert/strict');
 const {parse,style,align,baseline,analyze,diff}=require('../web/engine');
+test('过滤片段后沿用原句 ID，整句复用全部排除',()=>{
+  const doc=parse('我去了。今天下雨。');
+  const result=analyze({...doc,sentences:doc.sentences.slice(1)},[parse('今天下雨。')]);
+  assert.equal(result.exact,1);
+  assert.equal(result.residual.n,0);
+  assert.equal(result.residual.score,null);
+});
 test('中英文分句、段落以及常见缩写',()=>{
   const doc=parse('Dr. Han came home. Why?\n\n我走过校园。门锁了！');
   assert.deepEqual(doc.lines.map(l=>l.length),[2,2]);

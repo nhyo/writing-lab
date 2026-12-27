@@ -1,0 +1,350 @@
+import { randomUUID as uuid } from 'node:crypto';
+import { join } from 'node:path';
+import { unlinkSync, writeFileSync } from 'node:fs';
+import type { Store } from '../db/connection';
+import { transaction } from '../db/connection';
+import {
+  getDoc,
+  getVersion,
+  ensure,
+  choice,
+  digest,
+  string,
+  fields,
+  rows,
+  one,
+  purposes,
+  type Fields,
+  type Doc,
+} from './common';
+import { segment, refresh, eligible } from './analysis';
+
+const origins = ['original', 'ai', 'translated', 'excerpt', 'external', 'unknown'] as const;
+const languages = ['zh-CN', 'en', 'und'] as const;
+function classify(body: string) {
+  const han = (body.match(/\p{Script=Han}/gu) || []).length;
+  const words = (body.match(/[A-Za-z]+/g) || []).length;
+  const language = han && (han >= words || /[。！？]/u.test(body)) ? 'zh-CN' : words ? 'en' : 'und';
+  const genre = /实验|报告|数据分析/.test(body)
+    ? '课程报告'
+    : /接口|代码|开发|API|程序/.test(body)
+      ? '技术随笔'
+      : /尊敬的|此致|敬礼/.test(body)
+        ? '正式邮件'
+        : '待分类';
+  return { language, genre };
+}
+function text(raw: unknown) {
+  ensure(
+    typeof raw === 'string' && raw.trim() && !raw.includes('\0') && raw.length <= 2000000,
+    '需要有效正文，每篇最多 200 万个 UTF-16 单位',
+  );
+  return raw;
+}
+
+export class Documents {
+  constructor(readonly store: Store) {}
+  get db() {
+    return this.store.db;
+  }
+  event(id: string, action: string) {
+    this.db.prepare('INSERT INTO change_events(target,action) VALUES(?,?)').run(id, action);
+  }
+  duplicate(body: string) {
+    return this.db
+      .prepare('SELECT id,document_id FROM document_versions WHERE digest=? AND body=? LIMIT 1')
+      .get(digest(body), body) as { id: string; document_id: string } | undefined;
+  }
+  setTags(id: string, value: unknown) {
+    const names = string(value, '', 1000)
+      .split(/[,，、]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    this.db.prepare('DELETE FROM document_tags WHERE document_id=?').run(id);
+    for (const name of new Set(names)) {
+      this.db.prepare('INSERT OR IGNORE INTO tags VALUES(?,?)').run(uuid(), name);
+      this.db.prepare('INSERT INTO document_tags SELECT ?,id FROM tags WHERE name=?').run(id, name);
+    }
+    this.db.exec('DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM document_tags)');
+  }
+  append(
+    id: string,
+    body: string,
+    origin: string,
+    fileId: string | null = null,
+    restore: string | null = null,
+  ) {
+    const doc = getDoc(this.db, id);
+    const previous = doc.current_id ? getVersion(this.db, doc.current_id) : null;
+    const version = uuid();
+    this.db
+      .prepare(
+        `INSERT INTO document_versions(id,document_id,number,parent_id,restored_from,file_id,body,digest,origin,parser)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        version,
+        id,
+        (previous?.number || 0) + 1,
+        previous?.id || null,
+        restore,
+        fileId,
+        body,
+        digest(body),
+        origin,
+        'lab-2.0/icu-' + process.versions.icu,
+      );
+    segment(this.db, version, body);
+    if (previous) {
+      // Unmapped exclusions cannot silently disappear when text moves.
+      for (const purpose of purposes) {
+        const restricted = this.db
+          .prepare(
+            `SELECT 1 FROM source_permissions WHERE version_id IN (?,?) AND purpose=?
+          UNION ALL SELECT 1 FROM document_segments WHERE version_id IN (?,?) AND origin<>'inherit' LIMIT 1`,
+          )
+          .get(previous.id, restore, purpose, previous.id, restore);
+        if (restricted)
+          this.db
+            .prepare('INSERT OR IGNORE INTO source_permissions(document_id,purpose) VALUES(?,?)')
+            .run(id, purpose);
+      }
+    }
+    this.db.prepare('UPDATE documents SET current_id=? WHERE id=?').run(version, id);
+    refresh(this.db, id);
+    return version;
+  }
+  create(data: Fields, area = 'library', fileId: string | null = null) {
+    const body = text(data.body),
+      id = uuid(),
+      auto = classify(body);
+    const origin = choice(data.origin ?? 'original', origins);
+    const language = choice(data.language || auto.language, languages);
+    const genre = string(data.genre, auto.genre);
+    this.db
+      .prepare(
+        `INSERT INTO documents(id,user_id,title,language,genre,metadata,area,origin,basis) VALUES(?,?,?,?,?,?,?,?,?)`,
+      )
+      .run(
+        id,
+        this.store.user,
+        string(data.title, '未命名文章'),
+        language,
+        genre,
+        JSON.stringify({ ...this.metadata(data), auto }),
+        area,
+        origin,
+        area === 'legacy' ? 'legacy' : data.origin ? 'user' : 'default',
+      );
+    this.setTags(id, data.tags);
+    const version = this.append(id, body, origin, fileId);
+    if (data.source) this.link(id, string(data.source));
+    this.event(id, 'created');
+    return { id, version, duplicate: false };
+  }
+  private link(targetId: string, sourceId: string) {
+    const source = getDoc(this.db, sourceId);
+    const target = getDoc(this.db, targetId);
+    ensure(source.area === 'library' && sourceId !== targetId, '请选择另一篇原稿');
+    ensure(['translated', 'excerpt', 'ai'].includes(target.origin), '只有译文、节选或改稿可以关联原文');
+    const cycle = this.db
+      .prepare(
+        `WITH RECURSIVE descendants(id) AS (
+      SELECT target_id FROM document_relations WHERE source_id=?
+      UNION SELECT r.target_id FROM document_relations r JOIN descendants d ON d.id=r.source_id
+    ) SELECT 1 FROM descendants WHERE id=?`,
+      )
+      .get(targetId, sourceId);
+    ensure(!cycle, '该关联会导致来源循环');
+    this.db
+      .prepare('INSERT OR IGNORE INTO document_relations VALUES(?,?,?,?,?)')
+      .run(sourceId, source.current_id, targetId, target.current_id, target.origin);
+  }
+  metadata(data: Fields) {
+    return Object.fromEntries(
+      [
+        'purpose',
+        'audience',
+        'domain',
+        'written',
+        'formality',
+        'owner',
+        'perspective',
+        'density',
+        'nativeLanguage',
+      ].map((key) => [key, string(data[key], key === 'nativeLanguage' ? 'zh-CN' : '')]),
+    );
+  }
+  import(data: Fields) {
+    const body = text(data.body);
+    let staged: string | undefined;
+    try {
+      return transaction(this.db, () => {
+        const match = this.duplicate(body);
+        let fileId = null;
+        if (!match && data.file) {
+          const file = fields(data.file);
+          const name = string(file.name);
+          ensure(/\.(txt|md|docx)$/i.test(name));
+          const bytes = Buffer.from(string(file.bytes, '', 27000000), 'base64');
+          ensure(bytes.length && bytes.length <= 20000000);
+          const hash = digest(bytes);
+          const found = this.db
+            .prepare("SELECT id FROM source_files WHERE digest=? AND status='ready'")
+            .get(hash);
+          fileId = found ? String(found.id) : uuid();
+          if (found) {
+            const previous = this.db
+              .prepare('SELECT body FROM document_versions WHERE file_id=? LIMIT 1')
+              .get(fileId);
+            ensure(!previous || previous.body === body, '相同原件已有不同解析内容，请核查正文');
+          } else {
+            const path = join(this.store.originals, fileId);
+            writeFileSync(path, bytes, { flag: 'wx' });
+            staged = path;
+            this.db
+              .prepare('INSERT INTO source_files(id,name,size,digest) VALUES(?,?,?,?)')
+              .run(fileId, name, bytes.length, hash);
+          }
+        }
+        const result = match
+          ? { id: match.document_id, version: match.id, duplicate: true }
+          : this.create(data, 'library', fileId);
+        const session = uuid();
+        this.db.prepare("INSERT INTO import_sessions(id,format,details) VALUES(?,0,'{}')").run(session);
+        this.db
+          .prepare("INSERT INTO import_items VALUES(?,'article',0,?,?)")
+          .run(session, JSON.stringify({ duplicate: !!match }), result.version);
+        return result;
+      });
+    } catch (error) {
+      if (staged) unlinkSync(staged);
+      throw error;
+    }
+  }
+  search(q: string) {
+    return rows<{ id: string }>(
+      this.db,
+      `SELECT d.id FROM documents d JOIN document_versions v
+      ON d.current_id=v.id WHERE d.area='library' AND instr(lower(v.body),lower(?))>0`,
+      q,
+    ).map((r) => r.id);
+  }
+  list() {
+    return rows<Doc>(
+      this.db,
+      `SELECT d.*,v.number,substr(v.body,1,95) preview,
+      (SELECT group_concat(t.name,'，' ORDER BY dt.rowid) FROM tags t JOIN document_tags dt ON t.id=dt.tag_id WHERE dt.document_id=d.id) tags,
+      (SELECT status FROM analysis_jobs WHERE version_id=v.id AND purpose='style' AND revision=v.style_rev) style,
+      (SELECT status FROM analysis_jobs WHERE version_id=v.id AND purpose='material' AND revision=v.material_rev) material
+      FROM documents d JOIN document_versions v ON v.id=d.current_id ORDER BY d.updated_at DESC,d.rowid DESC`,
+    );
+  }
+  detail(id: string, versionId?: string) {
+    const db = this.db,
+      doc = getDoc(db, id),
+      version = getVersion(db, versionId || doc.current_id);
+    ensure(version.document_id === id);
+    return {
+      doc,
+      version,
+      segments: db
+        .prepare('SELECT * FROM document_segments WHERE version_id=? ORDER BY start,kind')
+        .all(version.id),
+      restrictions: db
+        .prepare(
+          'SELECT * FROM source_permissions WHERE document_id=? AND (version_id IS NULL OR version_id=?)',
+        )
+        .all(id, version.id),
+      versions: db
+        .prepare(
+          'SELECT id,number,parent_id,restored_from,created_at,origin FROM document_versions WHERE document_id=? ORDER BY number DESC',
+        )
+        .all(id),
+      relations: db
+        .prepare('SELECT * FROM document_relations WHERE source_id=? OR target_id=?')
+        .all(id, id),
+      attachments: db
+        .prepare(
+          `SELECT id,name,size FROM source_files WHERE id=(SELECT file_id FROM document_versions WHERE id=?) AND status='ready'`,
+        )
+        .all(version.id),
+      materialIds: eligible(db, doc, 'material').map((s) => s.id),
+    };
+  }
+  change(id: string, data: Fields) {
+    return transaction(this.db, () => {
+      const db = this.db,
+        doc = getDoc(db, id);
+      ensure(doc.revision === data.revision, '文档已更新，请刷新后重试');
+      ensure(doc.area === 'library', '历史稿仅供查阅');
+      const old = getVersion(db, doc.current_id);
+      const action = choice(data.action, ['edit', 'restore', 'enable', 'exclude', 'segment'] as const);
+      if (action === 'edit') {
+        const body = text(data.body ?? old.body);
+        const origin = choice(data.origin ?? doc.origin, origins);
+        const lang = choice(data.language ?? doc.language, languages);
+        const genre = string(data.genre, doc.genre);
+        const meta = { ...JSON.parse(doc.metadata), ...data };
+        const title = string(data.title, doc.title);
+        db.prepare(
+          `UPDATE documents SET title=?,genre=?,language=?,metadata=?,origin=?,basis=CASE WHEN origin<>? THEN 'user' ELSE basis END WHERE id=?`,
+        ).run(
+          title,
+          genre,
+          lang,
+          JSON.stringify({ ...this.metadata(meta), auto: classify(body) }),
+          origin,
+          origin,
+          id,
+        );
+        if (data.tags !== undefined) this.setTags(id, data.tags);
+        if (body !== old.body) {
+          const existing = this.duplicate(body);
+          ensure(!existing || existing.document_id === id, '正文已在其他文章或历史中，不能重复计入');
+          this.append(id, body, origin);
+        } else if (origin !== doc.origin || lang !== doc.language) refresh(db, id);
+        else if (genre !== doc.genre) refresh(db, id, ['style']);
+        if (data.source) this.link(id, string(data.source));
+      } else if (action === 'restore') {
+        const prior = getVersion(db, string(data.version));
+        ensure(prior.document_id === id && prior.id !== old.id);
+        const origin = prior.origin === 'original' ? doc.origin : prior.origin;
+        db.prepare('UPDATE documents SET origin=? WHERE id=?').run(origin, id);
+        this.append(id, prior.body, origin, null, prior.id);
+      } else if (action === 'enable') {
+        ensure(typeof data.enabled === 'boolean');
+        db.prepare('UPDATE documents SET enabled=? WHERE id=?').run(Number(data.enabled), id);
+        refresh(db, id);
+      } else {
+        const seg = string(data.segment) || null;
+        if (seg) one(db, 'SELECT id FROM document_segments WHERE id=? AND version_id=?', seg, old.id);
+        if (action === 'segment') {
+          ensure(seg);
+          db.prepare('UPDATE document_segments SET origin=? WHERE id=?').run(
+            choice(data.origin, ['inherit', 'quote', 'other', 'unknown']),
+            seg,
+          );
+          refresh(db, id);
+        } else {
+          const purpose = choice(data.purpose, purposes);
+          ensure(typeof data.excluded === 'boolean');
+          if (data.excluded)
+            db.prepare(
+              'INSERT OR IGNORE INTO source_permissions(document_id,version_id,segment_id,purpose) VALUES(?,?,?,?)',
+            ).run(id, seg ? old.id : null, seg, purpose);
+          else
+            db.prepare(
+              'DELETE FROM source_permissions WHERE document_id=? AND segment_id IS ? AND purpose=?',
+            ).run(id, seg, purpose);
+          refresh(db, id, [purpose]);
+        }
+      }
+      db.prepare('UPDATE documents SET revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=?').run(
+        id,
+      );
+      this.event(id, action);
+      return { id };
+    });
+  }
+}

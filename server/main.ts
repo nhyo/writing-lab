@@ -5,11 +5,13 @@ async function start() {
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('无效端口');
   const app = buildApp();
   try {
-    const url = await app.listen({port, host: '127.0.0.1'});
+    const url = await app.listen({ port, host: '127.0.0.1' });
     console.log('Writing Lab 本机文库  ' + url);
-    const close = () => { void app.close(); };
-    process.once('SIGINT',close);
-    process.once('SIGTERM',close);
+    const close = () => {
+      void app.close();
+    };
+    process.once('SIGINT', close);
+    process.once('SIGTERM', close);
   } catch (e) {
     await app.close();
     throw e;

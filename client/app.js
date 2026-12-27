@@ -1,0 +1,555 @@
+'use strict';
+const $ = (id) => document.getElementById(id);
+const esc = (v) =>
+  String(v ?? '').replace(
+    /[&<>"']/g,
+    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c],
+  );
+const origins = {
+  original: '个人原稿',
+  ai: 'AI 改写或代拟',
+  translated: '译文',
+  excerpt: '节选',
+  external: '他人作品',
+  unknown: '来源待核实',
+};
+const languages = { 'zh-CN': '中文', en: '英文', und: '语言待定' };
+const verification = { candidate: '待核实', verified: '已核实', conflict: '存在冲突' };
+const statuses = { waiting: '未分析', done: '已完成', excluded: '已排除' };
+const pages = { library: '我的文章', profiles: '写作风格', materials: '个人素材', legacy: '旧实验' };
+const tag = (s, cls = '') => `<span class="tag ${cls}">${esc(s)}</span>`;
+const button = (act, label, value = '', cls = '') =>
+  `<button type="button" class="${cls}" data-act="${act}" data-value="${esc(value)}">${esc(label)}</button>`;
+const input = (name, label, value = '') =>
+  `<label>${label}<input name="${name}" value="${esc(value)}"></label>`;
+const select = (name, label, options, selected) =>
+  `<label>${label}<select name="${name}">${Object.entries(options)
+    .map(
+      ([key, value]) =>
+        `<option value="${esc(key)}" ${key === selected ? 'selected' : ''}>${esc(value)}</option>`,
+    )
+    .join('')}</select></label>`;
+const modal = $('modal');
+let state,
+  token,
+  page = 'library',
+  detail,
+  noticeTimer,
+  busy = false,
+  dirty = false;
+const title = (id) => state.documents.find((d) => d.id === id)?.title || '来源已删除';
+const openDoc = (id, label = title(id), cls = 'link') => button('open', label, id, cls);
+function message(text) {
+  clearTimeout(noticeTimer);
+  if (modal.open) $('error').textContent = text;
+  else {
+    $('notice').textContent = text;
+    noticeTimer = setTimeout(() => ($('notice').textContent = ''), 5000);
+  }
+}
+async function api(path, body, method = body ? 'POST' : 'GET') {
+  const res = await fetch('/api/' + path, {
+    method,
+    headers: body ? { 'Content-Type': 'application/json', 'X-Lab-Token': token } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await res.json();
+  if (!res.ok) throw Error(data.error || '读取失败');
+  return data;
+}
+async function run(work) {
+  if (busy) return;
+  busy = true;
+  try {
+    await work();
+  } catch (err) {
+    message(err.message);
+  } finally {
+    busy = false;
+  }
+}
+function panel(heading, content) {
+  dirty = false;
+  $('panel').innerHTML =
+    `<div class="spread"><h2>${esc(heading)}</h2>${button('close', '关闭')}</div><div id="error" class="error" role="alert"></div>${content}`;
+  if (!modal.open) modal.showModal();
+  modal.scrollTop = 0;
+}
+function discard() {
+  return !dirty || confirm('放弃尚未保存的修改？');
+}
+modal.oncancel = (e) => {
+  if (busy || !discard()) e.preventDefault();
+};
+modal.onclose = () => {
+  dirty = false;
+  $('panel').replaceChildren();
+};
+modal.oninput = (e) => {
+  if (e.target.closest('form')) dirty = true;
+};
+window.onbeforeunload = (e) => {
+  if (dirty) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+};
+async function refresh() {
+  state = await api('library');
+  render();
+}
+function heading(description, actions = '') {
+  return `<div class="spread"><div><h1>${pages[page]}</h1><p>${description}</p></div><div class="actions">${actions}</div></div>`;
+}
+const empty = (
+  title,
+  description,
+  action = '',
+) => `<section class="empty"><svg viewBox="0 0 160 98" fill="none" aria-hidden="true">
+<ellipse cx="80" cy="87" rx="68" ry="7" fill="#dce8e1"/><rect x="28" y="22" width="68" height="59" rx="5" fill="#a4c8bb" transform="rotate(-9 28 22)"/>
+<path d="M78 24Q50 10 20 20V77Q54 69 78 83Q104 69 140 77V20Q103 10 78 24" fill="#fff" stroke="#15594f" stroke-width="2.5"/>
+<path d="M78 24V83M32 32Q53 29 66 35M32 43Q53 40 66 46M32 54Q52 51 61 55M91 35Q106 29 127 32M91 46Q106 40 118 43" stroke="#69998c" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M111 14V60L118 54L125 59V15" fill="#d9a04d"/></svg>
+<h2>${title}</h2><p>${description}</p>${action}</section>`;
+function render() {
+  document
+    .querySelectorAll('[data-nav]')
+    .forEach((b) => b.setAttribute('aria-current', String(b.dataset.nav === page)));
+  const warning = state.pending
+    ? `<div class="note">还有 ${state.pending} 份原件待清理。 ${button('cleanup', '重试清理')}</div>`
+    : '';
+  $('app').innerHTML = warning + { library, profiles, materials, legacy }[page]();
+  if (page === 'library') {
+    for (const id of ['query', 'genre', 'status']) $(id).oninput = filter;
+    filter();
+  }
+}
+function library() {
+  const genres = [...new Set(state.documents.filter((d) => d.area === 'library').map((d) => d.genre))];
+  return (
+    heading(
+      '上传自己的原稿，在本机整理写法与素材。',
+      button('import', '导入文件') + button('new', '＋  添加文章', '', 'primary'),
+    ) +
+    `<div class="tools"><input type="search" id="query" placeholder="搜索标题、标签或正文" aria-label="搜索文章"><select aria-label="筛选体裁" id="genre"><option value="">全部体裁</option>${genres.map((g) => `<option>${esc(g)}</option>`).join('')}</select>
+  <select id="status" aria-label="筛选状态"><option value="">全部状态</option><option value="1">已启用</option><option value="0">已禁用</option></select><small id="total"></small></div><div id="results"></div>`
+  );
+}
+let searchCounter = 0;
+async function filter() {
+  const request = ++searchCounter;
+  const q = $('query').value.trim().toLowerCase();
+  let matches = [];
+  try {
+    if (q) matches = await api('search?q=' + encodeURIComponent(q));
+  } catch (err) {
+    message(err.message);
+    return;
+  }
+  if (request !== searchCounter || page !== 'library') return;
+  const all = state.documents.filter((d) => d.area === 'library');
+  const docs = all.filter(
+    (d) =>
+      (!$('genre').value || d.genre === $('genre').value) &&
+      (!$('status').value || String(d.enabled) === $('status').value) &&
+      (matches.includes(d.id) || [d.title, d.tags, d.genre].join(' ').toLowerCase().includes(q)),
+  );
+  $('total').textContent = docs.length + ' 篇文章';
+  $('results').innerHTML = !all.length
+    ? empty(
+        '从一篇原稿开始',
+        '建议选择未经 AI 代写或润色的中文文章。可直接粘贴，也可批量导入 TXT、Markdown 和 DOCX。',
+        button('new', '粘贴第一篇原稿', '', 'primary'),
+      )
+    : !docs.length
+      ? '<p>没有符合条件的文章。</p>'
+      : `<div class="list">${docs
+          .map(
+            (
+              d,
+            ) => `<article class="entry"><div class="body">${openDoc(d.id, d.title, 'title')}<p>${esc(d.preview)}</p>
+    <div class="badges">${tag(d.genre, 'good')}${tag(languages[d.language])}${tag(origins[d.origin])}${d.tags ? tag(d.tags) : ''}<small>第 ${d.number} 版</small></div></div>
+    <div>${!d.enabled ? tag('已禁用', 'warn') : `<small>风格 · ${statuses[d.style]}<br>素材 · ${statuses[d.material]}</small>`}</div>${openDoc(d.id, '查看文章', 'compact')}</article>`,
+          )
+          .join('')}</div>`;
+}
+function profiles() {
+  return (
+    heading('按语言和体裁分别统计。每篇文章等权，点击文章可核对参与计算的句子。') +
+    (state.profiles
+      .map(
+        (
+          p,
+        ) => `<section class="card"><div class="spread"><h2>${esc(p.genre)} · ${languages[p.language]}</h2>${tag(p.samples.length + ' 篇可统计原稿', 'good')}</div>
+    ${
+      p.samples.length
+        ? `<div class="metrics">${p.metrics.map((m) => `<div><small>${m.name}</small><strong>${m.value.toFixed(1)}</strong><small>${m.unit}</small></div>`).join('')}</div>
+    ${p.samples.map((s) => `<details><summary>${esc(s.title)} · ${s.sentence_count} 句</summary><p>${s.metrics.map((v, i) => p.metrics[i].name + ' ' + v.toFixed(1)).join('　')}</p>${openDoc(s.id, '核对原文')}</details>`).join('')}`
+        : '<p>暂无有效样本。仅对分析范围内的中文原稿计算指标。</p>'
+    }</section>`,
+      )
+      .join('') ||
+      empty(
+        '还没有可统计的原稿',
+        '添加中文原稿后，这里会显示句长、段落节奏和常用表达的统计。',
+        button('new', '添加文章', '', 'primary'),
+      ))
+  );
+}
+function materials() {
+  return (
+    heading(
+      '每条陈述分别核实。可在文章的「逐句查看」中添加证据。',
+      button('self', '＋  添加自述', '', 'primary'),
+    ) +
+    (state.materials
+      .map(
+        (
+          m,
+        ) => `<article class="card"><div class="spread"><h2>${esc(m.title)}</h2>${tag(m.refs.some((r) => r.active) ? verification[m.verification] : '证据不可用', m.available ? 'good' : 'warn')}</div>
+    <p>${esc([m.kind, m.owner, m.event_date].filter(Boolean).join(' · '))}</p><div class="prose">${esc(m.statement)}</div>
+    <div class="row">${m.refs.map((r) => (r.input_id ? tag('用户自述') : button('source', r.title + ' · 第 ' + (r.ordinal + 1) + ' 句' + (r.active ? '' : '（已失效）'), [r.document_id, r.version_id, r.segment_id].join(','), 'link'))).join('')}</div>
+    <div class="actions">${button('verify', '确认核实', m.id)}${button('conflict', '标记冲突', m.id)}${button('removeMaterial', '删除素材', m.id, 'danger')}</div></article>`,
+      )
+      .join('') ||
+      empty('还没有个人素材', '从文章中选择一句话作为证据，或单独记录自己的经历、观点和实验数据。'))
+  );
+}
+function legacy() {
+  return (
+    heading(
+      '按原顺序保留范文和稿件。旧记录不会自动进入个人档案。',
+      button('json', '导入实验 JSON', '', 'primary'),
+    ) +
+    (state.experiments
+      .map(
+        (x) => `<section class="card"><h2>${esc(x.details.title)} · v${x.format}</h2>
+    ${['facts', 'skill', 'notes'].map((k, i) => (x.details[k] ? `<p>${['任务', '规则', '备注'][i]}　${esc(x.details[k])}</p>` : '')).join('')}
+    ${x.items
+      .map(
+        (
+          i,
+        ) => `<div class="piece">${i.list === 'refs' ? '范文' : '稿件'} ${i.ordinal + 1}　${i.document_id ? button('source', i.details.name || '未命名', [i.document_id, i.version_id].join(','), 'link') : tag('空白或已移除')}
+    <p>${esc([i.details.role, i.details.verdict, i.details.review, i.list === 'drafts' && x.details.current === i.ordinal ? '当前稿' : '', i.list === 'drafts' && x.details.base === i.ordinal ? '对照稿' : ''].filter(Boolean).join(' · '))}</p></div>`,
+      )
+      .join('')}</section>`,
+      )
+      .join('') || empty('打开以前的实验', '支持 Writing Lab v1 和 v2 保存的 JSON 文件。'))
+  );
+}
+function editor(d = {}, body = '') {
+  const meta = JSON.parse(d.metadata || '{}');
+  const options = Object.fromEntries(
+    state.documents.filter((x) => x.area === 'library' && x.id !== d.id).map((x) => [x.id, x.title]),
+  );
+  panel(
+    d.id ? '编辑文章' : '添加文章',
+    `<form id="article">
+    ${input('title', '标题', d.title)}
+    <label>正文<textarea required rows="9" name="body" placeholder="粘贴你自己写的原稿…">${esc(body)}</textarea></label>
+    <div class="grid">${input('genre', '体裁（可留空自动判断）', d.genre)}${input('tags', '标签（逗号分隔）', d.tags)}</div>
+    <details><summary>分类、来源与写作背景</summary>
+    <div class="grid">${select('origin', '来源', d.id ? origins : { '': '默认按个人原稿处理', ...origins }, d.origin)}
+    ${select('language', '语言', d.id ? languages : { '': '自动判断', ...languages }, d.language)}
+    ${select('source', '译文、节选或改稿的原文', { '': '不新增关联', ...options })}
+    ${Object.entries({
+      written: '写作日期',
+      purpose: '写作目的',
+      audience: '目标受众',
+      domain: '领域',
+      formality: '正式程度',
+      perspective: '叙事视角',
+      density: '技术密度',
+      owner: '内容归属',
+      nativeLanguage: '作者母语',
+    })
+      .map(([k, v]) => input(k, v, meta[k]))
+      .join('')}</div>
+    ${meta.auto ? `<p>原始建议 · ${languages[meta.auto.language]} / ${esc(meta.auto.genre)}，根据汉字、英文词和体裁关键词判断。</p>` : ''}</details>
+    <p>${d.id ? '正文变更会追加版本。若旧版有局部排除，新版会暂停相应用途，等待复核。' : '建议使用未经 AI 润色的原稿。文章只在本机处理，默认不外发、不逐字复用。'}</p>
+    <div class="actions"><button class="primary">保存文章</button></div></form>`,
+  );
+  const area = $('article').elements.body;
+  area.value = body;
+  const initial = area.value;
+  $('article').onsubmit = (e) => {
+    e.preventDefault();
+    run(async () => {
+      const data = Object.fromEntries(new FormData(e.target));
+      // textarea 会统一换行符，仅更改标题或分类时沿用原始正文。
+      if (d.id && area.value === initial) delete data.body;
+      if (!data.origin) delete data.origin;
+      const result = await api('documents' + (d.id ? '/' + d.id : ''), {
+        ...data,
+        action: 'edit',
+        revision: d.revision,
+      });
+      dirty = false;
+      modal.close();
+      page = 'library';
+      await refresh();
+      message(result.duplicate ? '正文已存在，保留原来源与授权。' : '已保存到本机文库');
+    });
+  };
+}
+function exclusion(purpose, segment = '') {
+  const off = detail.restrictions.some((r) => r.purpose === purpose && (r.segment_id || '') === segment);
+  return button(
+    'exclude',
+    (off ? '恢复' : '排除') + (purpose === 'style' ? '风格' : '素材'),
+    [purpose, segment, off ? '0' : '1'].join(','),
+    off ? 'warn' : '',
+  );
+}
+async function open(id, version = '', focus = '') {
+  detail = await api('documents/' + id + (version ? '?version=' + version : ''));
+  const { doc: d, version: v, segments, versions, relations, materialIds, attachments } = detail;
+  const current = d.current_id === v.id,
+    editable = d.area === 'library';
+  panel(
+    d.title,
+    `<div class="badges">${tag(d.genre, 'good')}${tag(languages[d.language])}${tag(origins[current ? d.origin : v.origin])}${tag('第 ' + v.number + ' 版')}${!d.enabled ? tag('已禁用', 'warn') : ''}</div>
+  <div class="actions">${editable ? (current ? button('edit', '编辑文章', '', 'primary') + button('toggle', d.enabled ? '禁用文章' : '启用文章') + exclusion('style') + exclusion('material') : button('restore', '恢复为新版', '', 'primary')) : ''}</div>
+  <p>${editable ? '逐字复用、跨体裁和外发均已关闭。' : '旧实验记录，仅供查阅。'}${v.body.length > 100000 ? '长文已完整保存。' : ''}</p>
+  ${attachments.map((f) => `<small>本机原件 · ${esc(f.name)} · ${f.size} 字节</small>`).join('')}
+  ${current && editable && state.documents.find((row) => row.id === id)?.style === 'waiting' ? '<div class="note">正文已保存。仅计算不超过 6,000 个分析单位、100,000 个字符的中文稿。分句范围变化时也会暂停计算。</div>' : ''}
+  ${relations.map((r) => `<p>${r.source_id === id ? '关联稿件' : '来源文章'}　${button('source', title(r.source_id === id ? r.target_id : r.source_id), r.source_id === id ? [r.target_id, r.target_version].join(',') : [r.source_id, r.source_version].join(','), 'link')}</p>`).join('')}
+  <details><summary>版本记录 · ${versions.length}</summary>${versions.map((r) => `<div class="spread piece">${button('version', '第 ' + r.number + ' 版', r.id, 'link')}<small>${r.created_at} UTC</small></div>`).join('')}</details>
+  <div class="prose">${esc(v.body)}</div>
+  <details id="segments"><summary>逐句查看 · 证据与排除范围</summary><div id="pieces"></div></details>
+  ${current ? `<div class="actions">${button('delete', '彻底删除文章', '', 'danger')}</div>` : ''}`,
+  );
+  const renderPieces = () => {
+    if ($('pieces').childElementCount) return;
+    $('pieces').innerHTML = segments
+      .map((s) => {
+        const sentence = s.kind === 'sentence';
+        return `<div class="piece ${s.id === focus ? 'focus' : ''}" id="piece-${s.id}"><small>第 ${s.ordinal + 1} ${sentence ? '句' : '段'} ${s.origin !== 'inherit' ? '· 已标为引用或非本人内容' : ''}</small>
+      ${sentence ? `<p>${esc(v.body.slice(s.start, s.end))}</p>` : ''}
+      ${
+        editable && current
+          ? `<div class="row">${exclusion('style', s.id)}${exclusion('material', s.id)}${button('mark', s.origin === 'inherit' ? '标为引用' : '取消引用', s.id)}
+      ${materialIds.includes(s.id) ? button('extract', '用作素材', s.id, 'link') : ''}</div>`
+          : ''
+      }</div>`;
+      })
+      .join('');
+  };
+  $('segments').ontoggle = () => {
+    if ($('segments').open) renderPieces();
+  };
+  if (focus) {
+    $('segments').open = true;
+    renderPieces();
+    $('piece-' + focus)?.scrollIntoView({ block: 'center' });
+  }
+}
+async function change(data, focus = '') {
+  const d = detail.doc;
+  await api('documents/' + d.id, { ...data, revision: d.revision });
+  await refresh();
+  await open(d.id, '', focus);
+}
+function materialEditor(segment) {
+  const existing = Object.fromEntries(state.materials.map((m) => [m.id, m.title]));
+  const s = segment && detail.segments.find((s) => s.id === segment);
+  const quote = s ? detail.version.body.slice(s.start, s.end) : '';
+  panel(
+    s ? '引用原句作为证据' : '记录个人素材',
+    `<form id="material">
+    ${s ? `<div class="note">${esc(quote)}</div>${select('id', '关联方式', { '': '新建素材', ...existing })}` : ''}
+    <div id="newMaterial">${input('title', '标题')}
+    <label>单项陈述<textarea name="statement" required>${esc(quote)}</textarea></label><div class="grid">
+    ${input('owner', '归属', '本人')}${input('date', '发生时间')}${input('kind', '类型', '事实')}</div></div>
+    <button class="primary">保存素材</button></form>`,
+  );
+  if (s)
+    $('material').elements.namedItem('id').onchange = (e) => {
+      $('newMaterial').hidden = !!e.target.value;
+      $('material').elements.statement.required = !e.target.value;
+    };
+  $('material').onsubmit = (e) => {
+    e.preventDefault();
+    run(async () => {
+      await api('materials', { ...Object.fromEntries(new FormData(e.target)), segment });
+      modal.close();
+      page = 'materials';
+      await refresh();
+    });
+  };
+}
+function bytes(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result.split(',')[1]);
+    reader.onerror = () => reject(Error('原件读取失败'));
+    reader.readAsDataURL(file);
+  });
+}
+function upload(json) {
+  panel(
+    json ? '导入旧实验' : '批量导入原稿',
+    `<p>${json ? '保留原始角色、备注和评价，来源待核实。' : '请选择未经 AI 代写或润色的原稿。每份文件不超过 20 MB，DOCX 仅提取普通正文，请核对表格和修订内容。'}</p>
+  <label>选择本机文件<input id="files" type="file" ${json ? 'accept=".json"' : 'accept=".txt,.md,.docx" multiple'}></label>
+  ${json ? '' : '<label><input id="keep" type="checkbox" checked> 在文库中保留原始文件</label>'}
+  <div id="preview"></div><div class="actions"><button class="primary" type="button" id="commit" disabled>确认导入</button></div>`,
+  );
+  let files = [];
+  $('files').onchange = () =>
+    run(async () => {
+      $('commit').disabled = true;
+      $('files').disabled = true;
+      files = [];
+      $('preview').replaceChildren();
+      try {
+        for (const file of $('files').files) {
+          const block = document.createElement('div');
+          block.className = 'piece';
+          $('preview').append(block);
+          try {
+            if (file.size > 20000000) throw Error('文件超过 20 MB');
+            if (json) {
+              const raw = (await file.text()).replace(/^\uFEFF/, '');
+              const data = Files.readProject(raw);
+              block.textContent = `${data.title} · ${data.refs.length} 篇范文 · ${data.drafts.length} 份稿件`;
+              files.push({ block, data: JSON.parse(raw) });
+            } else {
+              const body = await Files.text(file);
+              block.innerHTML = `<strong>${esc(file.name)}</strong><p>${esc(body.slice(0, 180))}${body.length > 180 ? '…' : ''}</p>`;
+              files.push({ block, file, data: { body, title: file.name.replace(/\.[^.]+$/, '') } });
+            }
+          } catch (e) {
+            block.classList.add('error');
+            block.textContent = file.name + ' · ' + e.message;
+          }
+        }
+        $('commit').disabled = !files.length;
+      } finally {
+        $('files').disabled = false;
+      }
+    });
+  $('commit').onclick = () =>
+    run(async () => {
+      $('commit').disabled = true;
+      $('files').disabled = true;
+      for (const item of files) {
+        try {
+          const { file, data } = item;
+          if (file && $('keep').checked) data.file = { name: file.name, bytes: await bytes(file) };
+          const result = await api(json ? 'experiments' : 'documents', data);
+          item.block.textContent =
+            (file?.name || '实验') + (result.duplicate ? ' · 已存在，未重复导入' : ' · 导入成功');
+        } catch (err) {
+          item.block.textContent = err.message;
+          item.block.classList.add('error');
+        }
+      }
+      $('files').disabled = false;
+      page = json ? 'legacy' : 'library';
+      await refresh();
+    });
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled) return;
+  const { act, nav, value: v } = b.dataset;
+  if (!act && !nav) return;
+  run(async () => {
+    if (nav) {
+      $('notice').textContent = '';
+      page = nav;
+      await refresh();
+      return;
+    }
+    switch (act) {
+      case 'close':
+        if (discard()) modal.close();
+        break;
+      case 'new':
+        editor();
+        break;
+      case 'import':
+        upload(false);
+        break;
+      case 'json':
+        upload(true);
+        break;
+      case 'open':
+        await open(v);
+        break;
+      case 'source':
+        await open(...v.split(','));
+        break;
+      case 'edit':
+        editor(
+          state.documents.find((d) => d.id === detail.doc.id),
+          detail.version.body,
+        );
+        break;
+      case 'version':
+        await open(detail.doc.id, v);
+        break;
+      case 'restore':
+        await change({ action: 'restore', version: detail.version.id });
+        break;
+      case 'toggle':
+        await change({ action: 'enable', enabled: !detail.doc.enabled });
+        break;
+      case 'exclude': {
+        const [purpose, segment, off] = v.split(',');
+        await change({ action: 'exclude', purpose, segment, excluded: off === '1' }, segment);
+        break;
+      }
+      case 'mark':
+        await change(
+          {
+            action: 'segment',
+            segment: v,
+            origin: detail.segments.find((s) => s.id === v).origin === 'inherit' ? 'quote' : 'inherit',
+          },
+          v,
+        );
+        break;
+      case 'self':
+        materialEditor('');
+        break;
+      case 'extract':
+        materialEditor(v);
+        break;
+      case 'verify':
+      case 'conflict':
+        await api('materials', { id: v, verification: act === 'verify' ? 'verified' : 'conflict' });
+        await refresh();
+        break;
+      case 'removeMaterial':
+        if (confirm('删除此条素材与证据关联？来源文章仍会保留。')) {
+          await api('materials/' + v, {}, 'DELETE');
+          await refresh();
+        }
+        break;
+      case 'cleanup':
+        await api('cleanup', {});
+        await refresh();
+        break;
+      case 'delete': {
+        const path = 'documents/' + detail.doc.id;
+        const info = await api(path + '/impact');
+        if (
+          confirm(
+            `彻底删除《${detail.doc.title}》的 ${info.versions} 个版本、${info.files} 份原件引用及相关统计？\n影响 ${info.related.length} 条文章关系和 ${info.materials.length} 条素材。${info.materials.map((m) => m.title).join('、')}\n相关实验备注也将清除。仅有此来源的素材将删除，共享素材需重新核实。此操作无法撤销。`,
+          )
+        ) {
+          const result = await api(path, { key: info.key }, 'DELETE');
+          modal.close();
+          await refresh();
+          message(result.pending ? '文章已移除，原件清理待重试' : '已删除文库中的文章');
+        }
+        break;
+      }
+    }
+  });
+});
+run(async () => {
+  token = (await api('session')).token;
+  await refresh();
+});

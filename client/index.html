@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Writing Lab · 本机文库</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/files.js"></script>
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <div class="bar">
+        <a class="logo" href="/"
+          ><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true">
+            <rect width="32" height="32" rx="9" fill="#15594f" />
+            <path
+              d="M6 9l5 15h3l6-15h-4l-3.5 10L10 9zm12 9 2.2 6H23l5-15h-4l-3 10-1.4-5z"
+              fill="#fff"
+            /></svg
+          >Writing Lab</a
+        >
+        <nav aria-label="文库导航">
+          <button data-nav="library">我的文章</button><button data-nav="profiles">写作风格</button
+          ><button data-nav="materials">个人素材</button><button data-nav="legacy">旧实验</button>
+        </nav>
+        <small class="local">仅存本机</small>
+      </div>
+    </header>
+    <main id="app">正在打开文库…</main>
+    <dialog id="modal"><div id="panel"></div></dialog>
+    <div id="notice" role="status"></div>
+  </body>
+</html>

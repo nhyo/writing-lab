@@ -149,7 +149,7 @@ const Lab = (() => {
   }
   function analyze(doc,refs,index=indexRefs(refs)) {
     const traces=doc.sentences.map(s=>trace(s,index,doc.lang));
-    const exact=new Set(traces.flatMap((t,i)=>t.kind==='exact'?[i]:[]));
+    const exact=new Set(traces.flatMap((t,i)=>t.kind==='exact'?[doc.sentences[i].id]:[]));
     const partial=traces.filter(t=>t.kind==='partial').length;
     return {traces,exact:exact.size,partial,none:traces.length-exact.size-partial,
       style:style(doc,refs),residual:style(doc,refs,exact)};

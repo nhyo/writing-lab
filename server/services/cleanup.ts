@@ -1,0 +1,91 @@
+import { join } from 'node:path';
+import { rmSync } from 'node:fs';
+import { transaction } from '../db/connection';
+import { Documents } from './documents';
+import { rows, getDoc, ensure, digest } from './common';
+
+export function pending(docs: Documents) {
+  return rows<{ id: string }>(docs.db, "SELECT id FROM source_files WHERE status='pending'");
+}
+
+export function cleanFiles(docs: Documents) {
+  for (const { id } of pending(docs)) {
+    if (!/^[a-f0-9-]{36}$/.test(id)) continue;
+    try {
+      rmSync(join(docs.store.originals, id), { force: true });
+      docs.db.prepare("DELETE FROM source_files WHERE status='pending' AND id=?").run(id);
+    } catch {
+      /* retain pending status for the next startup */
+    }
+  }
+  return { pending: pending(docs).length };
+}
+
+export function impact(docs: Documents, id: string) {
+  const db = docs.db,
+    doc = getDoc(db, id);
+  const versions = rows<{ id: string; file_id: string }>(
+    db,
+    'SELECT id,file_id FROM document_versions WHERE document_id=?',
+    id,
+  );
+  const materials = rows<{ id: string; title: string }>(
+    db,
+    `SELECT DISTINCT m.id,m.title FROM materials m JOIN material_evidence e ON m.id=e.material_id
+    JOIN document_segments s ON s.id=e.segment_id JOIN document_versions v ON v.id=s.version_id WHERE v.document_id=?`,
+    id,
+  );
+  const related = db
+    .prepare('SELECT * FROM document_relations WHERE source_id=? OR target_id=?')
+    .all(id, id);
+  const imports = db
+    .prepare(
+      `SELECT DISTINCT session_id FROM import_items JOIN import_sessions ON session_id=import_sessions.id WHERE format>0 AND version_id IN
+    (SELECT id FROM document_versions WHERE document_id=?)`,
+    )
+    .all(id);
+  const refs = db
+    .prepare(
+      `SELECT id,material_id,segment_id,input_id FROM material_evidence WHERE material_id IN
+      (SELECT e.material_id FROM material_evidence e JOIN document_segments s ON e.segment_id=s.id
+       JOIN document_versions v ON v.id=s.version_id WHERE v.document_id=?) ORDER BY id`,
+    )
+    .all(id);
+  const key = digest(JSON.stringify([doc.revision, versions, materials, related, imports, refs]));
+  return {
+    key,
+    versions: versions.length,
+    files: versions.filter((v) => v.file_id).length,
+    materials,
+    related,
+    imports: imports.length,
+  };
+}
+
+export function remove(docs: Documents, id: string, key: string) {
+  const db = docs.db;
+  transaction(db, () => {
+    const check = impact(docs, id);
+    ensure(key === check.key, '受影响内容已变化，请重新检查');
+    db.prepare(
+      `UPDATE import_sessions SET details='{"title":"部分来源已删除"}',digest=NULL WHERE id IN
+      (SELECT session_id FROM import_items WHERE version_id IN (SELECT id FROM document_versions WHERE document_id=?))`,
+    ).run(id);
+    db.prepare(
+      `UPDATE import_items SET details='{}' WHERE version_id IN (SELECT id FROM document_versions WHERE document_id=?)`,
+    ).run(id);
+    db.prepare('DELETE FROM documents WHERE id=?').run(id);
+    for (const m of check.materials) {
+      if (db.prepare('SELECT 1 FROM material_evidence WHERE material_id=?').get(m.id)) {
+        db.prepare(
+          "UPDATE materials SET verification='candidate' WHERE id=? AND verification='verified'",
+        ).run(m.id);
+      } else db.prepare('DELETE FROM materials WHERE id=?').run(m.id);
+    }
+    db.exec(`DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM document_tags);
+      DELETE FROM style_profiles WHERE id NOT IN (SELECT profile_id FROM style_profile_sources);
+      UPDATE source_files SET status='pending',name='' WHERE NOT EXISTS (SELECT 1 FROM document_versions v WHERE v.file_id=source_files.id);`);
+    docs.event(id, 'deleted');
+  });
+  return cleanFiles(docs);
+}
