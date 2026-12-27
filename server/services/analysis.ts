@@ -1,20 +1,9 @@
 import { randomUUID as uuid } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { root } from '../db/connection';
+import { transaction } from '../db/connection';
+import { lab, measure, definition } from './statistics';
+export { lab };
 import { getDoc, getVersion, rows, purposes, type Purpose, type Segment, type Doc } from './common';
-
-interface Sentence {
-  start: number;
-  text: string;
-  words: string[];
-  para: number;
-  id: number;
-}
-export const lab: {
-  parse(body: string): { sentences: Sentence[]; lines: Sentence[][]; count: number; lang: string };
-  profile(sentences: Sentence[], lang: string): number[] | null;
-  features: [string, string, number, number][];
-} = require(root + '/web/engine.js');
 
 export function segment(db: DatabaseSync, version: string, body: string) {
   const statement = db.prepare(
@@ -103,7 +92,7 @@ export function refresh(db: DatabaseSync, id: string, targets: readonly Purpose[
       version.id,
       purpose,
       version[col],
-      purpose === 'style' ? 'lab-2.0' : 'pending',
+      purpose === 'style' ? definition : 'pending',
       input.length ? 'waiting' : 'excluded',
     );
     if (!input.length || purpose !== 'style') continue;
@@ -116,28 +105,35 @@ export function refresh(db: DatabaseSync, id: string, targets: readonly Purpose[
       'INSERT INTO style_profile_sources SELECT id,?,?,? FROM style_profiles WHERE language=? AND genre=?',
     ).run(id, version.id, job, doc.language, doc.genre);
     if (doc.language !== 'zh-CN') continue;
-    if (version.body.length > 100000) continue;
-    const parsed = lab.parse(version.body);
-    if (parsed.count > 6000) continue;
-    // A different ICU version can change segmentation. Never apply a saved
-    // exclusion to a new sentence just because it occupies the old index.
-    const selected = input.map((s) => parsed.sentences[s.ordinal]);
-    if (
-      selected.some(
-        (s, i) => !s || s.start !== input[i].start || s.start + s.text.length !== input[i].end,
-      )
-    )
-      continue;
-    const metrics = lab.profile(selected, 'zh');
-    if (metrics && finishJob(db, job, metrics.length)) {
+    const result = measure(version.body, input);
+    if (!result) continue;
+    const { metrics, observations } = result;
+    if (finishJob(db, job, metrics.length)) {
       db.prepare('INSERT INTO style_observations VALUES(?,?,?,?)').run(
         job,
         JSON.stringify(metrics),
-        selected.length,
-        selected.reduce((n, s) => n + s.words.length, 0),
+        observations.length,
+        observations.reduce((n, s) => n + s.length, 0),
+      );
+      db.prepare('INSERT INTO analysis_inputs VALUES(?,?,?)').run(
+        job,
+        definition,
+        JSON.stringify(observations),
       );
     }
   }
+}
+
+export function upgradeStatistics(db: DatabaseSync) {
+  transaction(db, () => {
+    for (const row of rows<{ document_id: string }>(
+      db,
+      `SELECT s.document_id FROM style_profile_sources s JOIN style_observations o USING(job_id)
+ LEFT JOIN analysis_inputs i USING(job_id) WHERE i.definition IS NULL OR i.definition<>?`,
+      definition,
+    ))
+      refresh(db, row.document_id, ['style']);
+  });
 }
 
 export function profiles(db: DatabaseSync) {

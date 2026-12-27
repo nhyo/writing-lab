@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { InputError, fields, string } from './services/common';
 import { Documents } from './services/documents';
 import { Materials } from './services/materials';
-import { profiles } from './services/analysis';
+import { profiles, upgradeStatistics } from './services/analysis';
 import { experiments, importLegacy } from './services/legacy';
 import { cleanFiles, pending, impact, remove } from './services/cleanup';
 
@@ -53,6 +53,7 @@ export function buildApp(folder?: string) {
   app.get('/api/session', async () => ({ token }));
   const docs = new Documents(store);
   const materials = new Materials(docs);
+  upgradeStatistics(store.db);
   cleanFiles(docs);
   for (const [url, path, type] of [
     ['/', 'client/index.html', 'text/html'],

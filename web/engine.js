@@ -46,6 +46,7 @@ const Lab = (() => {
     ['平均段落句数','句 / 段',3,3],['句内停顿','次 / 100 单位',4,5],
     ['第一人称','次 / 100 单位',3,2],['连接词','次 / 100 单位',3,2],['问句占比','%',15,15]
   ];
+  const markers=[/[,，、:：;；—]/gu,/我们|咱们|我/gu,/因为|所以|但是|然而|于是|如果|虽然|而且|因此|不过|并且|然后|尽管/gu];
   function profile(sentences,lang) {
     if(!sentences.length) return null;
     const lengths=sentences.map(s=>s.words.length), n=sum(lengths), avg=mean(lengths);
@@ -53,9 +54,9 @@ const Lab = (() => {
     const rate=re=>100*sum(sentences.map(s=>(s.text.match(re)||[]).length))/n;
     return [avg,Math.sqrt(mean(lengths.map(l=>(l-avg)**2))),
       pct(s=>s.words.length<=(zh?15:10)),sentences.length/new Set(sentences.map(s=>s.para)).size,
-      rate(/[,，、:：;；—]/gu),
-      rate(zh?/我们|咱们|我/gu:/\b(?:i|me|my|mine|myself|we|us|our|ours|ourselves)\b/gi),
-      rate(zh?/因为|所以|但是|然而|于是|如果|虽然|而且|因此|不过|并且|然后|尽管/gu:/\b(?:and|but|or|so|because|although|however|while|if|then|therefore|though|yet|since|when)\b/gi),
+      rate(markers[0]),
+      rate(zh?markers[1]:/\b(?:i|me|my|mine|myself|we|us|our|ours|ourselves)\b/gi),
+      rate(zh?markers[2]:/\b(?:and|but|or|so|because|although|however|while|if|then|therefore|though|yet|since|when)\b/gi),
       pct(s=>/[?？]/.test(s.text))];
   }
   function style(doc,refs,omit=new Set()) {
@@ -160,6 +161,6 @@ const Lab = (() => {
     return {a,b,pairs,added:b.length-pairs.length,removed:a.length-pairs.length,
       retained:a.length?100*pairs.length/a.length:null};
   }
-  return {parse,tokenize,profile,features,style,align,indexRefs,analyze,diff,baseline};
+  return {parse,tokenize,markers,profile,features,style,align,indexRefs,analyze,diff,baseline};
 })();
 if(typeof module!=='undefined') module.exports=Lab;
