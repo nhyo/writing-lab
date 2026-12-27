@@ -77,6 +77,31 @@ test('R01 历史稿追加、过期写入、恢复、跨文章隔离和重启', (
     reopened.db.close();
   }
 });
+const { burden, startPair, finishPair, pairsFor } = require('../dist/services/pairs');
+test('R08 盲评位置固定、首稿冻结、揭晓一次、删除联动', (t) => {
+  const { db, manual, writing, card, save, id, docs } = setup(t);
+  manual('另一份初稿');
+  const [a, b] = writing.history(card.id).map((x) => x.id);
+  const p = startPair(db, { a, b });
+  assert.deepEqual(Object.keys(p.arms[0]), ['body']);
+  save({ action: 'edit', body: '后来的改稿' });
+  assert.deepEqual(startPair(db, { a: b, b: a }), p);
+  const arm = { ms: 100, errors: 1, actions: 2, text: '手改稿', complete: true };
+  const form = {
+    id: p.id,
+    vote: 'neither',
+    notes: '风格有差距',
+    arms: [arm, { ...arm, complete: false }],
+  };
+  const done = finishPair(db, form);
+  assert.equal(done.strict, false);
+  assert.equal(done.result.arms[1].burden, null);
+  assert.deepEqual(startPair(db, { id: p.id }), done);
+  assert.equal(burden('甲👩🏽‍💻', '甲乙'), 50);
+  assert.throws(() => finishPair(db, form));
+  remove(docs, id, impact(docs, id).key);
+  assert.equal(pairsFor(db, card.id).length, 0);
+});
 const { feedback } = require('../dist/services/feedback');
 test('R05–R06 人工事实分流、确认体裁偏好、撤回、粘贴、撤销、删除', (t) => {
   const { save, view, docs, db, card, writing, id, stamp, version } = setup(

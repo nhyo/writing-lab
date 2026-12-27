@@ -212,6 +212,9 @@ test('G09–10 同题范例和档案对照、用量与历史隔离', async (t) =
   await send(second);
   const runs = writing.history(card.id);
   assert.equal(runs[0].settings.comparison, runs[1].settings.comparison);
+  const { startPair } = require('../dist/services/pairs');
+  const pair = startPair(db, { a: runs[0].id, b: runs[1].id });
+  assert.equal(db.prepare('SELECT strict FROM experiment_pairs WHERE id=?').get(pair.id).strict, 1);
   assert.equal(runs[0].usage, null);
   assert.equal(runs[0].sources.length, 2);
   assert.equal(runs[0].sources.find((x) => x.kind === 'advice').rule_revision, 2);

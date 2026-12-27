@@ -11,6 +11,7 @@ import { cleanFiles, pending, impact, remove } from './services/cleanup';
 import { review } from './services/review';
 import type { Provider } from './services/provider';
 import { Identities, type Workspace } from './identities';
+import { pairsFor, startPair, finishPair } from './services/pairs';
 import { feedback } from './services/feedback';
 import { compareVersions } from './services/changes';
 import { revisionView, reviseDraft } from './services/revisions';
@@ -64,6 +65,7 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
     ['/review.js', 'client/review.js', 'text/javascript'],
     ['/writing.js', 'client/writing.js', 'text/javascript'],
     ['/revisions.js', 'client/revisions.js', 'text/javascript'],
+    ['/blind.js', 'client/blind.js', 'text/javascript'],
     ['/app.js', 'client/app.js', 'text/javascript'],
     ['/style.css', 'client/style.css', 'text/css'],
     ['/files.js', 'web/files.js', 'text/javascript'],
@@ -94,6 +96,9 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
     });
   }
   const id = (req: FastifyRequest) => string(fields(req.params).id);
+  route('GET', '/api/pairs/:id', ({ db }, req) => pairsFor(db, id(req)));
+  route('POST', '/api/pairs/start', ({ db }, req) => startPair(db, fields(req.body)));
+  route('POST', '/api/pairs/finish', ({ db }, req) => finishPair(db, fields(req.body)));
   route('POST', '/api/revisions/:id/feedback', ({ docs }, req) =>
     feedback(docs, id(req), fields(req.body)),
   );

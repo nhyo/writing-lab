@@ -35,6 +35,7 @@ const Writer = (() => {
   let data,
     task,
     history = [],
+    pairs = [],
     purpose = 'draft',
     options,
     tab = 'sources',
@@ -45,9 +46,10 @@ const Writer = (() => {
     data = await api('writing');
     task = data.tasks.find((t) => t.id === task?.id) ?? data.tasks[0];
     if (task) {
-      [options, history] = await Promise.all([
+      [options, history, pairs] = await Promise.all([
         api('writing/options', query()),
         api('writing/' + task.id + '/history'),
+        api('pairs/' + task.id),
       ]);
     }
   }
@@ -80,8 +82,8 @@ const Writer = (() => {
  ]
    .map(([k, v]) => (v ? `<p>${k}　${esc(v)}</p>` : ''))
    .join('')}</section>
- <div class="style-tabs">${b('tab', '来源与预览', 'sources', tab === 'sources' ? 'chosen' : '')}${b('tab', '写作历史 · ' + history.length, 'history', tab === 'history' ? 'chosen' : '')}${b('tab', '同题对照', 'compare', tab === 'compare' ? 'chosen' : '')}</div>
- ${tab === 'sources' ? sources() : tab === 'history' ? runs() : compare()}`
+ <div class="style-tabs">${b('tab', '来源与预览', 'sources', tab === 'sources' ? 'chosen' : '')}${b('tab', '写作历史 · ' + history.length, 'history', tab === 'history' ? 'chosen' : '')}${b('tab', '同题对照', 'compare', tab === 'compare' ? 'chosen' : '')}${b('tab', '首稿盲评', 'blind', tab === 'blind' ? 'chosen' : '')}</div>
+ ${tab === 'sources' ? sources() : tab === 'history' ? runs() : tab === 'blind' ? Blind.setup(history, pairs) : compare()}`
     );
   }
   function editor(c = {}) {
@@ -254,8 +256,12 @@ const Writer = (() => {
     message(error?.message || result.summary);
   }
   async function inspect(id, download) {
+    const first = id.endsWith('|first');
+    if (first) id = id.split('|')[0];
     const current = result(history.find((r) => r.id === id));
-    const item = await api('writing/' + id + '/review?version=' + current.current_id);
+    const item = await api(
+      'writing/' + id + '/review' + (first ? '' : '?version=' + current.current_id),
+    );
     if (download) {
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([item.body], { type: 'text/plain;charset=utf-8' }));
@@ -310,6 +316,8 @@ const Writer = (() => {
       case 'review':
       case 'export':
         return inspect(v, act === 'export');
+      case 'blind':
+        return Blind.start(v);
       case 'pair':
         return pair();
     }

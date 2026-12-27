@@ -114,5 +114,17 @@ test('Chrome 修订历史、局部锁句、比较与恢复、窄屏', async (t) 
   await see('已保存到本机 · 第 4 版');
   assert.ok((await text.inputValue()).endsWith('我打开了实验记录。'));
   assert.equal(sent.length, 1);
+  await click('关闭');
+  await click('导入成稿');
+  await p.getByLabel('完整正文').fill('另一个试验。');
+  await click('保存历史稿');
+  await click('首稿盲评');
+  await click('开始盲评');
+  await p.locator('#blind-form select').selectOption('tie');
+  await p.locator('#blind-form section textarea').first().fill('改过的初稿。');
+  await p.locator('#blind-form [name=notes]').fill('只测试界面。');
+  await shot('blind-narrow');
+  await click('提交并揭晓');
+  await see('探索性对照');
   assert.deepEqual(errors, []);
 });
