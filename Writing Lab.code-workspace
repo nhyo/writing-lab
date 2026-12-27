@@ -1,0 +1,17 @@
+{
+  "folders": [
+    { "name": "Writing Lab", "path": "." }
+  ],
+  "tasks": {
+    "version": "2.0.0",
+    "tasks": [
+      {
+        "label": "Writing Lab · 运行测试",
+        "type": "npm",
+        "script": "test",
+        "group": "test",
+        "problemMatcher": []
+      }
+    ]
+  }
+}

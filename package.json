@@ -1,0 +1,12 @@
+{
+  "name": "writing-lab",
+  "private": true,
+  "description": "离线个人写作风格与修订分析工具",
+  "scripts": {
+    "test": "node --test tests/engine.test.js tests/browser.test.cjs",
+    "test:engine": "node --test tests/engine.test.js"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

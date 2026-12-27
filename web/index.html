@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Writing Lab · 写作风格实验室</title>
+<link rel="stylesheet" href="style.css">
+<script src="engine.js" defer></script><script src="sample.js" defer></script>
+<script src="files.js" defer></script><script src="app.js" defer></script>
+</head>
+<body>
+<header><div class="wrap roof">
+<a href="./index.html" class="logo"><svg width="34" height="34" viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" rx="10" fill="#5152e7"/><path d="M7 11l5 15h4l-5-15z" fill="#fff"/><path d="M14 11l5 15h4l-5-15z" fill="#dadfff"/><path d="M24 11l-5 15h4l6-15zM19 11l-5 15h-2l4-15z" fill="#fff"/></svg>Writing Lab</a>
+<nav><button data-page="lab">实验分析</button><button data-page="edit">材料管理</button><button data-page="help">计算方法</button></nav>
+<div class="actions"><span id="local"></span><button id="open">打开</button><button class="btn" id="save">保存实验</button></div>
+</div></header>
+<main class="wrap" id="app"></main>
+<footer class="wrap"><span>Writing Lab　/　离线写作实验室</span><div><button id="example">载入示例</button><a href="./classic.html" target="_blank" rel="noopener">旧版 A/B/C 对照 ↗</a></div></footer>
+<input type="file" id="json" accept=".json" hidden><input type="file" id="file" accept=".txt,.md,.docx" hidden>
+<dialog id="export"><h2>导出实验结果</h2><p>选择需要的内容。原文和句子可能含有隐私信息，请妥善保管。</p>
+<button class="btn" data-download="report">完整分析报告 · 打印或存为 PDF</button>
+<button class="btn" data-download="stats">全部版本指标 · CSV</button>
+<button class="btn" data-download="trace">当前稿逐句溯源 · CSV</button>
+<button class="btn" data-download="json">实验与原始材料 · JSON</button>
+<form method="dialog"><button>取消</button></form></dialog>
+<div id="notice" role="status"></div><div id="print"></div>
+</body></html>
