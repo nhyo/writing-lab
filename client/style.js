@@ -89,7 +89,7 @@ const StyleLab = (() => {
         .map(
           (r) => `<section class="card">
  <div class="spread"><h2>${esc(r.statement)}</h2><div class="row">${tag(r.topic)}${tag(r.active ? '已启用' : r.status === 'confirmed' ? '缺少支持，已退出' : statuses[r.status], r.active ? 'good' : 'warn')}</div></div>
- <p>${esc(r.advice)} · ${r.method === 'question' ? '首句字面检查' : '作者归纳'} · 第 ${r.revision} 版</p>
+ <p>${esc(r.advice)} · ${r.method === 'question' ? '首句字面检查' : r.extracted ? '模型提取' : '作者归纳'} · 第 ${r.revision} 版</p>
  <div class="row rule-counts">${Object.entries(verdicts)
    .map(([k, v]) => b('reviews', v + ' ' + r.counts[k], r.rule_id + ',' + k))
    .join('')}</div>
@@ -187,7 +187,7 @@ const StyleLab = (() => {
           .map(
             (x) => `<div class="piece">
  <div class="spread"><h3>${esc(x.title)}</h3>${tag(verdicts[x.verdict], x.verdict === 'support' ? 'good' : 'warn')}</div>
- <p>${x.manual ? '人工复核' : '本机检查'} · ${esc(x.reason)}</p>
+ <p>${x.manual ? (r.extracted ? '证据标注' : '人工复核') : '本机检查'} · ${esc(x.reason)}</p>
  ${x.marks.map((m) => `<p>${button('source', verdicts[m.verdict] + ' · 定位原句', [x.id, x.version, m.segment].join(','), 'link')} ${esc(m.reason)} ${x.manual ? b('clear', '移除标注', r.rule_id + ',' + m.segment, 'compact') : ''}</p>`).join('')}
  ${r.method === 'question' && !x.marks.length ? '' : b('mark', '标注原句', r.rule_id + ',' + x.id, 'compact')}</div>`,
           )

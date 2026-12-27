@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { transaction } from '../db/connection';
-import { InputError, ensure, string, choice, rows, one, type Fields } from './common';
+import { InputError, ensure, string, choice, rows, type Fields } from './common';
 import { required } from './decisions';
 import type { Documents } from './documents';
 import { saveTask, task, tasks, type Task } from './tasks';
@@ -65,6 +65,11 @@ export class Writing {
       card: JSON.parse(r.card),
       settings: JSON.parse(r.settings),
       usage: r.usage ? JSON.parse(r.usage) : null,
+      statistics: rows(
+        this.db,
+        'SELECT p.document_id,p.version_id FROM writing_statistics m JOIN style_profile_sources p USING(job_id) WHERE m.run_id=? ORDER BY m.rowid',
+        r.id,
+      ),
       sources: rows(
         this.db,
         `SELECT w.*,v.document_id FROM writing_sources w LEFT JOIN document_versions v ON w.version_id=v.id WHERE w.run_id=? ORDER BY w.rowid`,
@@ -155,7 +160,7 @@ export class Writing {
       .run(
         id,
         'S' + (i + 1),
-        s.kind,
+        s.members ? 'statistics' : s.kind,
         s.version ?? null,
         s.segment ?? null,
         s.material ?? null,
@@ -163,6 +168,10 @@ export class Writing {
         s.rule ? s.revision! : null,
         s.preference ?? null,
       );
+    if (s.members) {
+      const add = this.db.prepare('INSERT INTO writing_statistics VALUES(?,?,?,?)');
+      for (const m of s.members) add.run(id, 'S' + (i + 1), m.job, s.members.length);
+    }
   }
   async send(data: Fields) {
     const id = required(data.ticket),

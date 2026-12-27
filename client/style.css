@@ -755,3 +755,113 @@ summary {
     justify-content: flex-start;
   }
 }
+
+.task-brief {
+  border-left: 4px solid #428674;
+}
+.task-outline {
+  border-top: 1px solid var(--line);
+  margin-top: 14px;
+  padding-top: 14px;
+  white-space: pre-wrap;
+}
+.writing-form textarea {
+  min-height: 70px;
+}
+.writing-source {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  border-top: 1px solid var(--line);
+  padding: 4px 0;
+  margin-top: 8px;
+}
+.writing-source label {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  flex: 1;
+  cursor: pointer;
+  min-width: 0;
+}
+.writing-source input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  margin: 4px 0;
+}
+.writing-source small {
+  display: block;
+  margin-top: 5px;
+  font-weight: 400;
+}
+.writing-source > .link {
+  max-width: 28%;
+}
+.request-preview pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: #f5f7f3;
+  padding: 16px;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.7;
+}
+.pair-grid {
+  gap: 18px;
+}
+.pair-grid .card {
+  min-width: 0;
+}
+@media (max-width: 600px) {
+  .writing-source {
+    display: block;
+    padding-bottom: 12px;
+  }
+  .writing-source > .link {
+    max-width: 100%;
+    margin-left: 24px;
+  }
+}
+
+.checks progress {
+  width: 100%;
+  display: block;
+  accent-color: var(--green);
+  height: 10px;
+  margin: 0 0 14px;
+}
+.check-tools label {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.check-list .entry > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+@media (min-width: 801px) {
+  .check-tools {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .check-tools label:first-child {
+    grid-column: span 1;
+  }
+}
+@media (max-width: 800px) {
+  .coverage > .row {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+    width: 100%;
+  }
+  .coverage h3 small {
+    display: block;
+  }
+  .check-table th:first-child {
+    position: sticky;
+    left: 0;
+    background: #f5f8f6;
+  }
+}

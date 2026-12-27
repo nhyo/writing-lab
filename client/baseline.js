@@ -13,18 +13,24 @@ const Baseline = (() => {
   let items = [],
     batch = '',
     group = '',
+    environment = '',
+    language = '',
     scope = 'all',
     keyword = '';
   const b = (act, label, v, cls = 'compact') => button('check-' + act, label, v, cls);
   const source = (d) =>
     button('source', d.title + ' · 第 ' + d.number + ' 版', [d.document, d.version].join(','), 'link');
   const confidence = (x) => (x?.confidence == null ? '未提供' : x.confidence + '%');
-  const name = (d) =>
-    !d.cohort || (d.cohort === 'original' && d.origin !== 'original') ? 'unknown' : d.cohort;
+  const envKey = (x) => JSON.stringify([x.tool_version, x.mode]);
+  const name = (d) => (!d.cohort || (d.cohort === 'original' && !d.canOriginal) ? 'unknown' : d.cohort);
   const load = async () => {
     items = await api('baseline');
   };
   function dashboard() {
+    const environments = new Map(
+      items.flatMap((d) => d.history.map((x) => [envKey(x), x.tool_version + ' / ' + x.mode])),
+    );
+    if (!environments.has(environment)) environment = '';
     const batches = [...new Set(items.map((d) => d.batch).filter(Boolean))];
     if (!batches.includes(batch)) batch = '';
     return (
@@ -35,22 +41,30 @@ const Baseline = (() => {
       `<div class="tools check-tools">${select('scope', '稿件范围', { all: '当前稿与已登记旧版', current: '仅当前版本', listed: '已加入基线', every: '全部版本' }, scope)}
  ${select('batch', '实验批次', Object.fromEntries([['', '全部批次'], ...batches.map((x) => [x, x])]), batch)}
  ${select('group', '创作过程', { '': '全部组别', ...cohorts }, group)}
+ ${select('language', '稿件语言', { '': '全部语言', ...languages }, language)}
+ ${select('environment', '版本 / 模式', Object.fromEntries([['', '全部检测环境'], ...environments]), environment)}
  <label>查找稿件<input type="search" name="keyword" value="${esc(keyword)}" placeholder="标题或体裁"></label></div>
  <div id="check-content">${content()}</div>`
     );
   }
   function content() {
-    const selected = items.filter(
-      (d) =>
-        (scope === 'every' ||
-          (scope === 'current' && d.current) ||
-          (scope === 'listed' && d.cohort) ||
-          (scope === 'all' && (d.current || d.cohort))) &&
-        (!batch || batch === d.batch) &&
-        (!group || name(d) === group) &&
-        (d.title + ' ' + d.genre).toLowerCase().includes(keyword.toLowerCase()),
-    );
+    const selected = items
+      .filter(
+        (d) =>
+          (scope === 'every' ||
+            (scope === 'current' && d.current) ||
+            (scope === 'listed' && d.cohort) ||
+            (scope === 'all' && (d.current || d.cohort))) &&
+          (!batch || batch === d.batch) &&
+          (!language || language === d.language) &&
+          (!group || name(d) === group) &&
+          (d.title + ' ' + d.genre).toLowerCase().includes(keyword.toLowerCase()),
+      )
+      .map((d) =>
+        environment ? { ...d, latest: d.history.find((x) => envKey(x) === environment) } : d,
+      );
     const checked = selected.filter((x) => x.latest);
+    const mixed = new Set(checked.map((x) => envKey(x.latest))).size > 1;
     const groups = Object.keys(cohorts)
       .map((k) => [k, selected.filter((x) => name(x) === k)])
       .filter(([, list]) => list.length);
@@ -59,7 +73,10 @@ const Baseline = (() => {
     return `<section class="card checks"><div class="spread"><h2>检测覆盖</h2>${tag('GPTZero · 手工登记', 'good')}</div>
  <div class="coverage"><div><strong>${checked.length} / ${selected.length}</strong><p>已检测版本 · ${selected.length - checked.length} 份未检测</p></div>
  <div class="row">${labels.map((l) => `<div><small>${l}</small><h3>${count(checked, l)} <small>${checked.length ? ((count(checked, l) * 100) / checked.length).toFixed(1) + '%' : '—'}</small></h3></div>`).join('')}</div></div>
- <p>比例以已检测版本为分母。每版取检测日期最新的一条，同日取最后录入的一条。置信度表示全文分类结果，不能换算为 AI 字数。</p>
+ <progress aria-label="已检测版本占比" max="${selected.length || 1}" value="${checked.length}"></progress>
+ <p>比例以已检测版本为分母。每版取所选环境下最新的一条，同日取最后录入的一条。置信度表示全文分类结果，不能换算为 AI 字数。</p>
+ ${mixed ? '<div class="note">当前结果来自多个检测环境。建议选择相同版本和模式再比较。</div>' : ''}
+ ${environment ? '<p>“未检测”仅指所选环境下没有记录，历史中仍可查看其他环境。</p>' : ''}
  ${groups.length ? `<div class="check-table"><table><thead><tr><th>创作过程</th>${bins.map((l) => `<th>${l}</th>`).join('')}<th>总数</th></tr></thead><tbody>${groups.map(([k, list]) => `<tr><th>${cohorts[k]}</th>${bins.map((l) => `<td>${count(list, l)}</td>`).join('')}<td>${list.length}</td></tr>`).join('')}</tbody></table></div>` : ''}</section>
  <h2>稿件与记录</h2>
  ${
@@ -69,7 +86,7 @@ const Baseline = (() => {
            (
              d,
            ) => `<article class="entry"><div class="body">${source(d)}<div class="badges">${tag(cohorts[name(d)])}${tag(origins[d.origin])}${tag(d.genre)}${d.batch ? tag(d.batch, 'good') : ''}<small>${languages[d.language]} · ${d.size} 字符 ${d.current ? '' : '· 旧版'}</small></div></div>
- <div>${d.latest ? `<strong>${d.latest.label}</strong> · ${confidence(d.latest)}<br><small>${d.latest.checked_on} · ${esc(d.latest.mode)}</small>` : tag('未检测', 'warn')}</div>
+ <div>${d.latest ? `<strong>${d.latest.label}</strong> · ${confidence(d.latest)}<br><small>${d.latest.checked_on} · ${esc(d.latest.tool_version)} / ${esc(d.latest.mode)}</small>` : tag('未检测', 'warn')}</div>
  <div class="actions">${b('group', '分组', d.version)}${b('log', '录入结果', d.version)}${d.history.length ? b('history', '历史 · ' + d.history.length, d.version) : ''}</div></article>`,
          )
          .join('')}</div>`
@@ -85,7 +102,7 @@ const Baseline = (() => {
     const values = Object.fromEntries(
       [...document.querySelectorAll('.check-tools [name]')].map((x) => [x.name, x.value]),
     );
-    ({ scope, batch, group, keyword } = values);
+    ({ scope, batch, group, keyword, environment, language } = values);
     $('check-content').innerHTML = content();
   });
   async function write(d, data) {
@@ -96,7 +113,7 @@ const Baseline = (() => {
   }
   function edit(d, log) {
     const options = { ...cohorts };
-    if (d.area !== 'library' || d.origin !== 'original') delete options.original;
+    if (!d.canOriginal) delete options.original;
     const today = new Date();
     const date = new Date(today.getTime() - today.getTimezoneOffset() * 60000)
       .toISOString()

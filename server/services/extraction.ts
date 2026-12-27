@@ -3,6 +3,8 @@ import { choice, ensure, fields, one, InputError } from './common';
 import { required, appendRule, type Profile } from './decisions';
 import { Documents } from './documents';
 import { Materials } from './materials';
+import { eligible, finishJob } from './analysis';
+import { getDoc } from './common';
 import type { Source } from './matching';
 
 export const prompts = {
@@ -92,6 +94,30 @@ export function extract(
       });
       for (const e of evidence.slice(1)) materials.insert({ id, segment: e.segment });
       db.prepare('INSERT INTO extracted_materials VALUES(?,?)').run(id, run);
+    }
+  }
+  // A batch of selected sentences must not mark a whole document complete.
+  if (kind === 'facts') {
+    const selected = new Set(sources.map((s) => s.segment));
+    for (const id of new Set(sources.map((s) => s.document!))) {
+      const doc = getDoc(db, id);
+      if (!eligible(db, doc, 'material').every((s) => selected.has(s.id))) continue;
+      const job = db
+        .prepare(
+          `SELECT j.id FROM analysis_jobs j JOIN document_versions v ON v.id=j.version_id
+        WHERE v.id=? AND j.revision=v.material_rev AND j.purpose='material' AND j.status='waiting'`,
+        )
+        .get(doc.current_id);
+      if (!job) continue;
+      const count = db
+        .prepare(
+          `SELECT count(DISTINCT e.material_id) n FROM material_evidence e
+        JOIN extracted_materials m ON m.material_id=e.material_id JOIN document_segments s ON s.id=e.segment_id
+        WHERE s.version_id=? AND m.run_id=?`,
+        )
+        .get(doc.current_id, run);
+      db.prepare('UPDATE analysis_jobs SET method=? WHERE id=?').run('writing/' + run, job.id);
+      ensure(finishJob(db, String(job.id), Number(count?.n)), '素材来源已变化');
     }
   }
   return items.length;

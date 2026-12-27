@@ -69,9 +69,10 @@ export function impact(docs: Documents, id: string) {
     .all(id);
   const runs = db
     .prepare(
-      'SELECT DISTINCT run_id FROM writing_sources s JOIN document_versions v ON s.version_id=v.id WHERE v.document_id=? ORDER BY run_id',
+      `SELECT run_id FROM writing_sources s JOIN document_versions v ON s.version_id=v.id WHERE v.document_id=?
+      UNION SELECT w.run_id FROM writing_statistics w JOIN style_profile_sources p USING(job_id) WHERE p.document_id=? ORDER BY run_id`,
     )
-    .all(id);
+    .all(id, id);
   const key = digest(
     JSON.stringify([
       doc.revision,

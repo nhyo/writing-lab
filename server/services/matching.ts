@@ -23,6 +23,13 @@ export interface Source {
   revision?: number;
   preference?: string;
   dependencies?: string[];
+  members?: { document: string; version: string; job: string }[];
+}
+
+export function rhythm(samples: { metrics: number[] }[]) {
+  const mean = (index: number) =>
+    (samples.reduce((sum, s) => sum + s.metrics[index], 0) / samples.length).toFixed(1);
+  return `节奏参考（历史均值，非硬性要求）　平均句长 ${mean(0)} 单位，短句占比 ${mean(2)}%，平均每段 ${mean(3)} 句，问句占比 ${mean(7)}%。`;
 }
 
 // Adjacent Han characters preserve word order without an external tokenizer.
@@ -127,6 +134,16 @@ export function match(docs: Documents, card: Card, purpose: Purpose) {
       segment: deps[0]?.marks[0].segment,
     });
   }
+  if (samples.length >= 2)
+    sources.push({
+      key: 'statistics',
+      kind: 'advice',
+      title: '行文节奏',
+      text: rhythm(samples),
+      chosen: false,
+      reason: `按 ${samples.length} 篇同体裁文章等权计算，仅发送统计`,
+      members: samples.map((s) => ({ document: s.id, version: s.version, job: s.job })),
+    });
   const examples = samples.map((s) => ({ s, line: rank(query, s.obs, (o) => o.text)[0].value }));
   for (const [
     i,

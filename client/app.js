@@ -22,6 +22,7 @@ const pages = {
   materials: '个人素材',
   legacy: '旧实验',
   baseline: '检测基线',
+  writing: '写作台',
 };
 const tag = (s, cls = '') => `<span class="tag ${cls}">${esc(s)}</span>`;
 const button = (act, label, value = '', cls = '') =>
@@ -104,6 +105,7 @@ async function refresh() {
   state = await api('library');
   if (page === 'profiles') await StyleLab.load();
   if (page === 'baseline') await Baseline.load();
+  if (page === 'writing') await Writer.load();
   render();
 }
 function heading(description, actions = '') {
@@ -127,7 +129,10 @@ function render() {
     ? `<div class="note">还有 ${state.pending} 份原件待清理。 ${button('cleanup', '重试清理')}</div>`
     : '';
   $('app').innerHTML =
-    warning + { library, profiles, materials, legacy, baseline: Baseline.dashboard }[page]();
+    warning +
+    { library, profiles, materials, legacy, baseline: Baseline.dashboard, writing: Writer.dashboard }[
+      page
+    ]();
   if (page === 'library') {
     for (const id of ['query', 'genre', 'status']) $(id).oninput = filter;
     filter();
@@ -196,7 +201,7 @@ function materials() {
         (
           m,
         ) => `<article class="card"><div class="spread"><h2>${esc(m.title)}</h2>${tag(m.refs.some((r) => r.active) ? verification[m.verification] : '证据不可用', m.available ? 'good' : 'warn')}</div>
-    <p>${esc([m.kind, m.owner, m.event_date].filter(Boolean).join(' · '))}</p><div class="prose">${esc(m.statement)}</div>
+    <p>${esc([m.extracted ? '模型提取' : '', m.kind, m.owner, m.event_date].filter(Boolean).join(' · '))}</p><div class="prose">${esc(m.statement)}</div>
     <div class="row">${m.refs.map((r) => (r.input_id ? tag('用户自述') : button('source', r.title + ' · 第 ' + (r.ordinal + 1) + ' 句' + (r.active ? '' : '（已失效）'), [r.document_id, r.version_id, r.segment_id].join(','), 'link'))).join('')}</div>
     <div class="actions">${button('verify', '确认核实', m.id)}${button('conflict', '标记冲突', m.id)}${button('removeMaterial', '删除素材', m.id, 'danger')}</div></article>`,
       )
@@ -299,7 +304,7 @@ async function open(id, version = '', focus = '') {
     d.title,
     `<div class="badges">${tag(d.genre, 'good')}${tag(languages[d.language])}${tag(origins[current ? d.origin : v.origin])}${tag('第 ' + v.number + ' 版')}${!d.enabled ? tag('已禁用', 'warn') : ''}</div>
   <div class="actions">${editable ? (current ? button('edit', '编辑文章', '', 'primary') + button('toggle', d.enabled ? '禁用文章' : '启用文章') + exclusion('style') + exclusion('material') : button('restore', '恢复为新版', '', 'primary')) : ''}</div>
-  <p>${editable ? '逐字复用、跨体裁和外发均已关闭。' : '旧实验记录，仅供查阅。'}${v.body.length > 100000 ? '长文已完整保存。' : ''}</p>
+  <p>${editable ? '默认不逐字复用或跨体裁使用。模型外发须在写作台逐次确认。' : '旧实验记录，仅供查阅。'}${v.body.length > 100000 ? '长文已完整保存。' : ''}</p>
   ${attachments.map((f) => `<small>本机原件 · ${esc(f.name)} · ${f.size} 字节</small>`).join('')}
   ${current && editable && state.documents.find((row) => row.id === id)?.style === 'waiting' ? '<div class="note">正文已保存。仅计算不超过 6,000 个分析单位、100,000 个字符的中文稿。分句范围变化时也会暂停计算。</div>' : ''}
   ${relations.map((r) => `<p>${r.source_id === id ? '关联稿件' : '来源文章'}　${button('source', title(r.source_id === id ? r.target_id : r.source_id), r.source_id === id ? [r.target_id, r.target_version].join(',') : [r.source_id, r.source_version].join(','), 'link')}</p>`).join('')}
@@ -452,6 +457,7 @@ document.addEventListener('click', (e) => {
     }
     if (act.startsWith('style-')) return StyleLab.handle(act.slice(6), v);
     if (act.startsWith('check-')) return Baseline.handle(act.slice(6), v);
+    if (act.startsWith('write-')) return Writer.handle(act.slice(6), v);
     switch (act) {
       case 'close':
         if (discard()) modal.close();
@@ -527,7 +533,7 @@ document.addEventListener('click', (e) => {
         const info = await api(path + '/impact');
         if (
           confirm(
-            `彻底删除《${detail.doc.title}》的 ${info.versions} 个版本、${info.files} 份原件引用及相关统计？\n影响 ${info.related.length} 条文章关系和 ${info.materials.length} 条素材。${info.materials.map((m) => m.title).join('、')}\n将移除 ${info.snapshots} 份快照中的来源引用及 ${info.reviews} 个规则版本中的关联标注。同时移除 ${info.checks} 条检测记录。相关实验备注也将清除。仅有此来源的素材将删除，共享素材需重新核实。此操作无法撤销。`,
+            `彻底删除《${detail.doc.title}》的 ${info.versions} 个版本、${info.files} 份原件引用及相关统计？\n影响 ${info.related.length} 条文章关系和 ${info.materials.length} 条素材。${info.materials.map((m) => m.title).join('、')}\n将移除 ${info.snapshots} 份快照中的来源引用及 ${info.reviews} 个规则版本中的关联标注。同时移除 ${info.checks} 条检测记录及 ${info.runs} 次写作的关联来源。已生成的历史稿会保留，请按需单独删除。相关实验备注也将清除。仅有此来源的素材将删除，共享素材需重新核实。此操作无法撤销。`,
           )
         ) {
           const result = await api(path, { key: info.key }, 'DELETE');

@@ -224,3 +224,94 @@ test('G09–10 同题范例和档案对照、用量与历史隔离', async (t) =
   assert.throws(() => docs.change(manual.id, { revision: 1, action: 'edit', origin: 'original' }));
   assert.equal(docs.import({ body: '外部成稿。' }).duplicate, true);
 });
+
+test('G06 部分提取、整篇零条、重复提取和服务重开', async (t) => {
+  const { docs, writing, card, db, add, preview, send, mock, options, sent, dir } = setup(t);
+  const a = add('先确定目标。再准备三组素材。');
+  mock.reply = () => JSON.stringify({ items: [] });
+  await send(preview('facts', [options('facts')[0].key]));
+  assert.equal(docs.list()[0].material, 'waiting');
+  await send(preview('facts'));
+  assert.equal(docs.list()[0].material, 'done');
+  assert.equal(
+    db
+      .prepare("SELECT result_count n FROM analysis_jobs WHERE status='done' AND purpose='material'")
+      .get().n,
+    0,
+  );
+  await assert.rejects(send(preview('facts')), /重复提取/);
+  assert.equal(sent.length, 2);
+  const second = openStore(dir);
+  try {
+    const read = new Writing(new Documents(second), mock);
+    assert.equal(read.list().tasks[0].id, card.id);
+    assert.equal(read.history(card.id).length, 2);
+    assert.equal(read.history(card.id)[0].sources[0].document_id, a.id);
+  } finally {
+    second.db.close();
+  }
+});
+test('G08 未配置、超时和规则用途撤回不发送旧预览', async (t) => {
+  const { docs, writing, card, db, add, preview, send, mock, change, sent } = setup(t);
+  const a = add('怎样比较校园地图？');
+  const profile = db.prepare('SELECT id FROM style_profiles').get().id;
+  styleChange(db, {
+    profile,
+    token: styleView(db, { profile }).token,
+    rule: profile,
+    action: 'status',
+    status: 'confirmed',
+  });
+  const stale = preview();
+  change(a.id, { action: 'exclude', purpose: 'style', excluded: true });
+  await assert.rejects(send(stale));
+  assert.equal(sent.length, 0);
+  assert.ok(!JSON.stringify(preview().request).includes('用问题开篇'));
+  mock.configured = false;
+  await assert.rejects(send(preview()), /尚未配置/);
+  assert.equal(sent.length, 0);
+  mock.configured = true;
+  const short = new Writing(docs, mock, 10);
+  mock.reply = () => new Promise((resolve) => setTimeout(() => resolve('迟到'), 50));
+  const request = short.preview({ task: card.id, revision: 1, purpose: 'draft', keys: [] });
+  await assert.rejects(short.send({ ticket: request.ticket, purpose: 'draft', confirm: true }), /超时/);
+  assert.equal(writing.history(card.id)[0].state, 'failed');
+  assert.equal(sent.length, 1);
+});
+test('G09 原句重合与角色数字复核、撤销用途和删除历史', async (t) => {
+  const { db, docs, add, preview, send, change, writing, card, mock } = setup(t);
+  const { review } = require('../dist/services/review');
+  const d = add('先核对地图数据。');
+  mock.reply = () => '先核对地图数据。我主导了五组实验。';
+  const { output } = await send(preview());
+  const id = writing.history(card.id)[0].id;
+  assert.deepEqual(review(docs, id).lines[0].overlap, ['S1']);
+  assert.deepEqual(review(docs, id).lines[1].markers, ['主导', '五组']);
+  change(d.id, { action: 'enable', enabled: false });
+  assert.equal(review(docs, id).sources[0].text, '');
+  remove(docs, d.id, impact(docs, d.id).key);
+  assert.equal(writing.history(card.id)[0].sources.length, 0);
+  remove(docs, output.id, impact(docs, output.id).key);
+  assert.equal(writing.history(card.id)[0].output, null);
+  assert.equal(baseline(db).length, 0);
+});
+
+test('G03 统计可独立使用，文库变化后核对页不伪造历史数值', async (t) => {
+  const { docs, add, writing, preview, send, card } = setup(t);
+  const a = add('从这里开始。');
+  add('另一个例子有多长？');
+  const p = preview('draft', ['statistics']);
+  const payload = JSON.parse(p.request.messages[1].content);
+  assert.equal(payload.范例.length, 0);
+  assert.match(payload.写法[0], /平均句长/);
+  assert.ok(!JSON.stringify(payload).includes('从这里'));
+  await send(p);
+  const { review } = require('../dist/services/review');
+  const run = writing.history(card.id)[0];
+  assert.equal(run.statistics.length, 2);
+  assert.equal(review(docs, run.id).sources[0].text, payload.写法[0]);
+  const info = impact(docs, a.id);
+  assert.equal(info.runs, 1);
+  remove(docs, a.id, info.key);
+  assert.equal(review(docs, run.id).sources[0].text, '');
+});

@@ -31,6 +31,7 @@ type Draft = {
   language: string;
   genre: string;
   size: number;
+  canOriginal: number;
   cohort: string | null;
   batch: string | null;
   revision: number | null;
@@ -50,6 +51,7 @@ export function baseline(db: DatabaseSync) {
     db,
     `SELECT v.id version,d.id document,d.title,v.number,d.current_id=v.id AS current,
  CASE WHEN d.current_id=v.id THEN d.origin ELSE v.origin END origin,d.area,d.language,d.genre,length(v.body) size,
+ (d.area='library' AND d.origin='original' AND v.origin='original') canOriginal,
  b.cohort,b.batch,b.revision FROM document_versions v JOIN documents d ON d.id=v.document_id
  LEFT JOIN baseline_samples b ON b.version_id=v.id ORDER BY v.rowid DESC`,
   ).map((d) => {

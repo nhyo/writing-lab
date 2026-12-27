@@ -59,7 +59,13 @@ export function prepare(docs: Documents, provider: Provider, s: Selection) {
   const size = request.messages.reduce((n, m) => n + [...m.content].length, 0);
   ensure(size <= maxInput, '超过 16000 字符的输入预算，请减少选材或缩短任务要求');
   const fingerprint = digest(
-    JSON.stringify([s.task, current.revision, s.purpose, provider.name, request, sources]),
+    JSON.stringify([
+      draft ? [s.task, current.revision] : null,
+      s.purpose,
+      provider.name,
+      request,
+      sources,
+    ]),
   );
   const comparison = digest(
     JSON.stringify([
