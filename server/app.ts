@@ -51,6 +51,9 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
   app.get('/favicon.ico', async (_request, reply) => reply.code(204).send());
   app.get('/api/session', async (req) => identities.session(token(req)));
   app.post('/api/session', async (req) => identities.select(token(req), fields(req.body)));
+  app.get('/api/session/deletion', async (req) => identities.deletionPreview(token(req)));
+  app.delete('/api/session', async (req) => identities.remove(token(req), fields(req.body)));
+  app.post('/api/session/cleanup', async () => identities.retryCleanup());
   for (const [url, path, type] of [
     ['/', 'client/index.html', 'text/html'],
     ['/style.js', 'client/style.js', 'text/javascript'],
@@ -76,7 +79,12 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
       async handler(req, reply) {
         const space = identities.resolve(token(req));
         if (!space) return reply.code(401).send({ error: '请刷新页面并选择本机身份' });
-        return handler(space, req);
+        space.active++;
+        try {
+          return await handler(space, req);
+        } finally {
+          space.active--;
+        }
       },
     });
   }

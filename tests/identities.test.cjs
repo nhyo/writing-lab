@@ -125,6 +125,86 @@ test('本机身份隔离文库、风格、素材、历史和原件，切换后�
   assert.deepEqual(await call(nextA, 'library'), first);
 });
 
+test('只删除当前用户，拒绝错误昵称和旧确认，保留其他文库，最后一个用户不复活', async (t) => {
+  const { dir, call, enter, restart } = start(t);
+  const a = await enter({ id: 'default' });
+  const a2 = await enter({ id: 'default' });
+  const b = await enter({ name: '乙' });
+  const bid = (await call(b, 'session')).current;
+  const file = { name: '文件.txt', bytes: Buffer.from('原件一').toString('base64') };
+  for (const token of [a, b]) await call(token, 'documents', { body: '原件一', file });
+  await call(a, 'materials', { statement: '个人事实', verification: 'verified' });
+  const task = await call(a, 'writing/tasks', { topic: '测试任务' });
+  await call(a, 'writing/import', { task: task.id, revision: task.revision, body: '历史稿。' });
+  const preview = (token) => call(token, 'session/deletion');
+  const remove = (token, data, status = 200) => call(token, 'session', data, status, 'DELETE');
+  const first = await preview(a);
+  assert.deepEqual(
+    [first.articles, first.files, first.materials, first.tasks, first.drafts],
+    [2, 1, 1, 1, 1],
+  );
+  await remove(b, first, 400);
+  await remove(a, { ...first, name: '乙' }, 400);
+  await remove(a2, first, 400);
+  await remove((await call(null, 'session')).token, first, 400);
+  await call(a2, 'documents', { body: '新加入的文稿。' });
+  await remove(a, first, 400);
+  assert.equal((await preview(a)).articles, 3);
+  const extra = path.join(dir, 'originals', 'unmanaged.txt');
+  fs.writeFileSync(extra, '保留');
+  assert.equal((await remove(a, await preview(a))).pending, 0);
+  assert.equal(fs.existsSync(path.join(dir, 'writing-lab.sqlite')), false);
+  assert.deepEqual(fs.readdirSync(path.join(dir, 'originals')), ['unmanaged.txt']);
+  assert.equal(fs.readFileSync(extra, 'utf8'), '保留');
+  for (const old of [a, a2]) await call(old, 'library', undefined, 401);
+  await call((await call(null, 'session')).token, 'session', { id: 'default' }, 400);
+  assert.equal((await call(b, 'library')).documents.length, 1);
+  const folder = path.join(dir, 'identities', bid);
+  assert.equal(fs.readdirSync(path.join(folder, 'originals')).length, 1);
+  await restart();
+  assert.deepEqual(
+    (await call(null, 'session')).identities.map((x) => x.id),
+    [bid],
+  );
+  const last = await enter({ id: bid });
+  assert.equal((await remove(last, await preview(last))).pending, 0);
+  assert.equal(fs.existsSync(folder), false);
+  await restart();
+  assert.deepEqual((await call(null, 'session')).identities, []);
+  assert.equal(fs.existsSync(path.join(dir, 'writing-lab.sqlite')), false);
+  const reborn = await enter({ name: '乙' });
+  assert.notEqual((await call(reborn, 'session')).current, bid);
+  assert.equal((await call(reborn, 'library')).documents.length, 0);
+});
+test('文件清理失败不恢复身份，重启后可继续清理', async (t) => {
+  const { dir, call, enter, restart } = start(t);
+  const token = await enter({ name: '占用测试' });
+  const { id } = await call(token, 'session/deletion');
+  await call(token, 'documents', {
+    body: '测试原件。',
+    file: { name: '文章.txt', bytes: Buffer.from('测试原件。').toString('base64') },
+  });
+  const home = path.join(dir, 'identities', id);
+  const originals = path.join(home, 'originals');
+  const file = path.join(originals, fs.readdirSync(originals)[0]);
+  // A directory where a managed file should be cannot be removed recursively.
+  fs.unlinkSync(file);
+  fs.mkdirSync(file);
+  fs.writeFileSync(path.join(file, 'keep.txt'), '保留');
+  const preview = await call(token, 'session/deletion');
+  assert.equal((await call(token, 'session', preview, 200, 'DELETE')).pending, 1);
+  await call(token, 'library', undefined, 401);
+  await restart();
+  const session = await call(null, 'session');
+  assert.equal(session.pending, 1);
+  assert.ok(!session.identities.some((x) => x.id === id));
+  assert.equal(fs.readFileSync(path.join(file, 'keep.txt'), 'utf8'), '保留');
+  fs.unlinkSync(path.join(file, 'keep.txt'));
+  fs.rmdirSync(file);
+  assert.equal((await call(session.token, 'session/cleanup', {})).pending, 0);
+  assert.equal(fs.existsSync(home), false);
+});
+
 test('切换时尚未完成的自检只写回发起身份', async (t) => {
   let resume, mark;
   const started = new Promise((resolve) => (mark = resolve));
@@ -139,6 +219,7 @@ test('切换时尚未完成的自检只写回发起身份', async (t) => {
   const a = await enter({ id: 'default' });
   const check = call(a, 'local-review', { version: original.version });
   await started;
+  await call(a, 'session/deletion', undefined, 400);
   const b = await enter({ name: '新身份' }, a);
   resume({ model: 'fixture', tokens: 10, scores: [0.8] });
   await check;
@@ -217,6 +298,32 @@ test('Chrome 创建、切换、刷新、独立标签页及手机布局', async (
     await see(page, '乙的散文');
     await second.reload();
     await see(second, '既有文库');
+    await page.locator('#identity').click();
+    await page.getByRole('button', { name: '删除当前用户' }).click();
+    await page.getByRole('button', { name: '取消' }).click();
+    await page.getByRole('button', { name: '删除当前用户' }).click();
+    const confirm = page.getByRole('button', { name: '永久删除用户' });
+    await page.fill('[name=confirmation]', '默认用户');
+    assert.equal(await confirm.isDisabled(), true);
+    await page.fill('[name=confirmation]', '第二位作者');
+    await shot('identity-delete-narrow');
+    await page.setViewportSize({ width: 1280, height: 850 });
+    await shot('identity-delete-desktop');
+    await confirm.click();
+    await see(page, '选择本机身份');
+    await see(clone, '选择本机身份');
+    for (const p of [page, clone])
+      assert.doesNotMatch(await p.locator('body').innerText(), /乙的散文|第二位作者/);
+    await second.reload();
+    await see(second, '既有文库');
+    await second.locator('#identity').click();
+    await second.getByRole('button', { name: '删除当前用户' }).click();
+    await second.fill('[name=confirmation]', '默认用户');
+    await second.getByRole('button', { name: '永久删除用户' }).click();
+    await see(second, '目前没有本机用户，请创建一个新身份。');
+    await second.fill('#new-alias', '测试新身份');
+    await second.getByText('创建并进入').click();
+    await see(second, '从一篇原稿开始');
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

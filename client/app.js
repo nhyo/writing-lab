@@ -102,7 +102,7 @@ modal.onclose = () => {
   $('panel').replaceChildren();
 };
 modal.oninput = (e) => {
-  if (e.target.closest('form')) dirty = true;
+  if (e.target.closest('form:not(#delete-user)')) dirty = true;
 };
 window.onbeforeunload = (e) => {
   if (dirty) {
@@ -469,6 +469,16 @@ document.addEventListener('click', (e) => {
         showIdentities(picker);
         break;
       }
+      case 'delete-identity':
+        if (discard()) await confirmIdentityDeletion();
+        break;
+      case 'identity-back':
+        showIdentities(await api('session'));
+        break;
+      case 'retry-identity':
+        await api('session/cleanup', {});
+        showIdentities(await api('session'));
+        break;
       case 'select-identity':
         if (discard()) await changeIdentity({ id: v });
         break;
@@ -582,7 +592,52 @@ document.addEventListener('click', (e) => {
   });
 });
 
-function showIdentities({ identities, current }) {
+const identityUpdates = new BroadcastChannel('writing-lab.identities');
+function leaveDeletedIdentity(id) {
+  if (sessionStorage.getItem(sessionKey) !== id) return;
+  dirty = false;
+  // Force the picker, even when only one other user remains.
+  sessionStorage.setItem(sessionKey, 'deleted');
+  document.body.inert = true;
+  location.reload();
+}
+identityUpdates.onmessage = (event) => leaveDeletedIdentity(event.data);
+
+async function confirmIdentityDeletion() {
+  const info = await api('session/deletion');
+  panel(
+    '删除当前用户',
+    `<h3 class="danger">${esc(info.name)}</h3>
+    <p>此操作无法撤销。该用户的所有标签页会退出，以下本机数据将永久删除。</p>
+    <div class="note deletion-counts">
+      <span>文章 <strong>${info.articles}</strong></span><span>历史稿 <strong>${info.drafts}</strong></span>
+      <span>所有版本 <strong>${info.versions}</strong></span><span>文库原件 <strong>${info.files}</strong></span>
+      <span>个人素材 <strong>${info.materials}</strong></span><span>写作任务 <strong>${info.tasks}</strong></span>
+      <span>旧实验 <strong>${info.experiments}</strong></span>
+    </div>
+    <p>风格档案、偏好、检测记录和写作历史也将一并删除。其他用户、共享模型、文库外的原文件和备份会保留。</p>
+    <form id="delete-user" autocomplete="off">
+      <label>输入昵称「${esc(info.name)}」确认删除<input name="confirmation" required maxlength="24" spellcheck="false" autocomplete="off"></label>
+      <div class="actions">${button('identity-back', '取消')}<button class="delete-user-confirm" disabled>永久删除用户</button></div>
+    </form>`,
+  );
+  const form = $('delete-user');
+  const name = form.elements.namedItem('confirmation');
+  const submit = form.querySelector('.delete-user-confirm');
+  name.oninput = () => {
+    submit.disabled = name.value !== info.name;
+  };
+  form.onsubmit = (event) => {
+    event.preventDefault();
+    if (name.value !== info.name) return;
+    run(async () => {
+      await api('session', { id: info.id, name: name.value, key: info.key }, 'DELETE');
+      identityUpdates.postMessage(info.id);
+      leaveDeletedIdentity(info.id);
+    });
+  };
+}
+function showIdentities({ identities, current, pending }) {
   const choices = identities
     .map(
       ({ id, name }) => `
@@ -593,14 +648,16 @@ function showIdentities({ identities, current }) {
     </button>`,
     )
     .join('');
-  const content = `<p>不同身份使用独立文库。切换只影响当前标签页。</p>
+  const content = `${pending ? `<div class="note">还有 ${pending} 位已删除用户的文件待清理。请关闭占用文件的程序。 ${button('retry-identity', '重试清理', '', 'compact')}</div>` : ''}
+    <p>${identities.length ? '不同身份使用独立文库。切换只影响当前标签页。' : '目前没有本机用户，请创建一个新身份。'}</p>
     <div class="identity-list">${choices}</div>
     <form id="create-identity" autocomplete="off">
       <label for="new-alias">新建本机身份</label>
       <div class="row"><input id="new-alias" name="alias" maxlength="24" required placeholder="输入昵称">
         <button class="primary">创建并进入</button></div>
     </form>
-    <small>仅模拟登录，未设置密码。能打开此页面的人都能切换身份，请使用测试昵称。</small>`;
+    <small>仅模拟登录，未设置密码。能打开此页面的人都能切换身份，请使用测试昵称。</small>
+    ${current ? `<div class="identity-danger">${button('delete-identity', '删除当前用户', '', 'danger compact')}</div>` : ''}`;
   if (current) panel('切换身份', content);
   else {
     document.querySelector('nav').hidden = true;
@@ -635,7 +692,14 @@ run(async () => {
   const active =
     session.identities.find((x) => x.id === remembered) ??
     (!remembered && session.identities.length === 1 ? session.identities[0] : null);
-  if (!active) return showIdentities(session);
+  if (!active) {
+    showIdentities(session);
+    if (remembered === 'deleted') {
+      sessionStorage.setItem(sessionKey, 'picker');
+      message(session.pending ? '用户已移除，请检查待清理文件' : '用户已删除');
+    }
+    return;
+  }
   token = (await api('session', { id: active.id })).token;
   sessionStorage.setItem(sessionKey, active.id);
   const control = $('identity');

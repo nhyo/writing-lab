@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { mkdirSync } from 'node:fs';
+import { cleanDeleted, deletionFiles, identityFolder } from './identity-cleanup';
 import { DatabaseSync } from 'node:sqlite';
-import { openStore, type Store } from './db/connection';
-import { ensure, string, type Fields } from './services/common';
+import { openStore, transaction, type Store } from './db/connection';
+import { ensure, string, digest, one, type Fields } from './services/common';
 import { Documents } from './services/documents';
 import { Writing } from './services/writing';
 import { Materials } from './services/materials';
@@ -20,6 +22,7 @@ function workspace(store: Store, provider?: Provider, detector?: Detector) {
     cleanFiles(docs);
     return {
       db: store.db,
+      active: 0,
       docs,
       writing: new Writing(docs, provider),
       materials: new Materials(docs),
@@ -45,18 +48,90 @@ export class Identities {
     private provider?: Provider,
     private detector?: Detector,
   ) {
-    const primary = workspace(openStore(folder), provider, detector);
-    this.spaces.set('default', primary);
+    mkdirSync(folder, { recursive: true });
+    this.index = new DatabaseSync(join(folder, 'identity-index.sqlite'));
     try {
-      this.index = new DatabaseSync(join(folder, 'identity-index.sqlite'));
-      this.index.exec(`CREATE TABLE IF NOT EXISTS identities (
-        id TEXT PRIMARY KEY, name TEXT NOT NULL, normalized TEXT UNIQUE NOT NULL
-      ) STRICT;
-      INSERT OR IGNORE INTO identities VALUES ('default','默认用户','默认用户');`);
+      this.index.exec('PRAGMA secure_delete=ON');
+      transaction(this.index, () => {
+        // Seed only a new index. An empty existing list means the last user was deleted.
+        if (
+          !this.index
+            .prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='identities'")
+            .get()
+        ) {
+          this.index.exec(`CREATE TABLE identities (
+            id TEXT PRIMARY KEY, name TEXT NOT NULL, normalized TEXT UNIQUE NOT NULL
+          ) STRICT;
+          INSERT INTO identities VALUES ('default','默认用户','默认用户');`);
+        }
+        this.index.exec(
+          'CREATE TABLE IF NOT EXISTS pending_deletions(id TEXT PRIMARY KEY,files TEXT NOT NULL) STRICT',
+        );
+      });
+      this.retryCleanup();
+      if (this.index.prepare("SELECT 1 FROM identities WHERE id='default'").get())
+        this.spaces.set('default', workspace(openStore(folder), provider, detector));
     } catch (error) {
-      primary.db.close();
+      this.index.close();
       throw error;
     }
+  }
+
+  retryCleanup() {
+    return cleanDeleted(this.index, this.folder);
+  }
+
+  deletionPreview(token: string) {
+    const id = this.sessions.get(token),
+      space = this.resolve(token);
+    ensure(id && space, '请先进入要删除的用户');
+    ensure(space.active === 0, '该用户还有请求正在处理，请等待完成或取消后重试');
+    const { name } = one<Identity>(this.index, 'SELECT id,name FROM identities WHERE id=?', id);
+    const { db } = space;
+    const stats = db
+      .prepare(
+        `SELECT
+      (SELECT count(*) FROM documents WHERE area='library') articles,
+      (SELECT count(*) FROM document_versions) versions,
+      (SELECT count(*) FROM source_files) files,
+      (SELECT count(*) FROM materials) materials,
+      (SELECT count(DISTINCT id) FROM writing_tasks) tasks,
+      (SELECT count(*) FROM documents WHERE area='history') drafts,
+      (SELECT count(*) FROM import_sessions WHERE format>0) experiments`,
+      )
+      .get();
+    // Detect changes in this connection and changes committed by other connections.
+    const key = digest(
+      JSON.stringify([
+        token,
+        id,
+        name,
+        stats,
+        db.prepare('SELECT total_changes()').get(),
+        db.prepare('PRAGMA data_version').get(),
+      ]),
+    );
+    return { id, name, key, ...stats };
+  }
+
+  remove(token: string, data: Fields) {
+    const { id, name, key } = this.deletionPreview(token);
+    ensure(data.id === id && data.name === name, '请准确输入当前用户的昵称');
+    ensure(data.key === key, '文库内容已变化，请重新核对删除范围');
+    const space = this.spaces.get(id)!;
+    const files = deletionFiles(this.folder, id, space.db);
+    // Commit revocation and durable cleanup intent together before removing any files.
+    transaction(this.index, () => {
+      ensure(
+        this.index.prepare('DELETE FROM identities WHERE id=? AND name=?').run(id, name).changes === 1,
+      );
+      this.index.prepare('INSERT INTO pending_deletions VALUES(?,?)').run(id, JSON.stringify(files));
+    });
+    for (const [session, user] of this.sessions) if (user === id) this.sessions.delete(session);
+    this.spaces.delete(id);
+    space.writing.close();
+    space.db.close();
+    return cleanDeleted(this.index, this.folder, id);
   }
 
   session(token: string) {
@@ -64,7 +139,8 @@ export class Identities {
     const identities = this.index
       .prepare('SELECT id,name FROM identities ORDER BY rowid')
       .all() as Identity[];
-    return { identities, current: current ?? null, token: current ? token : this.bootstrap };
+    const pending = Number(this.index.prepare('SELECT count(*) n FROM pending_deletions').get()?.n);
+    return { identities, pending, current: current ?? null, token: current ? token : this.bootstrap };
   }
   accepts(token: string) {
     return token === this.bootstrap || this.sessions.has(token);
@@ -92,9 +168,7 @@ export class Identities {
       ensure(this.index.prepare('SELECT 1 FROM identities WHERE id=?').get(id), '找不到该身份');
     }
     if (!this.spaces.has(id)) {
-      // Never use a client-provided name or unvalidated id as a path.
-      ensure(/^[a-f0-9-]{36}$/.test(id));
-      const store = openStore(join(this.folder, 'identities', id));
+      const store = openStore(identityFolder(this.folder, id));
       this.spaces.set(id, workspace(store, this.provider, this.detector));
     }
     this.sessions.delete(previous);
