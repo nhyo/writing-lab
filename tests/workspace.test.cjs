@@ -104,6 +104,8 @@ test('本机文库 · 导入、证据、编辑、重启、排除、删除及窄�
     await page.fill('[name=body]', '我一直很好奇，冬天大家走哪条路？');
     await click('保存文章');
     await see('第 2 版');
+    await page.goto('about:blank');
+    app.server.closeAllConnections();
     await app.close();
     app = buildApp(dir);
     await page.goto(await app.listen({ port: 0, host: '127.0.0.1' }));

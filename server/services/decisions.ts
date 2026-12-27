@@ -15,7 +15,7 @@ type Rule = {
   created: string;
 };
 type Verdict = 'support' | 'counter' | 'unknown';
-type Evidence = { job_id: string; segment: string; verdict: Verdict; reason: string };
+type Evidence = { segment: string; verdict: Verdict; reason: string };
 type Preference = {
   language: string;
   genre: string;
@@ -36,13 +36,13 @@ export function history(db: DatabaseSync, p: Profile) {
   const versions = rows<Rule>(
     db,
     `SELECT v.*,r.method FROM style_rules r JOIN style_rule_versions v ON v.rule_id=r.id
- WHERE r.profile_id=? ORDER BY v.revision DESC,v.rowid DESC`,
+ WHERE r.profile_id=? ORDER BY v.rowid DESC`,
     p.id,
   );
   const preferences = rows<Preference>(
     db,
     `SELECT * FROM style_preferences WHERE language=? AND (genre='' OR genre=?)
- ORDER BY revision DESC,rowid DESC`,
+ ORDER BY rowid DESC`,
     p.language,
     p.genre,
   );
@@ -52,20 +52,17 @@ export function history(db: DatabaseSync, p: Profile) {
 export function judge(db: DatabaseSync, rule: Rule, samples: Sample[]) {
   const evidence = rows<Evidence>(
     db,
-    'SELECT job_id,segment,verdict,reason FROM style_rule_evidence WHERE rule_id=? AND revision=? ORDER BY segment',
+    'SELECT segment,verdict,reason FROM style_rule_evidence WHERE rule_id=? AND revision=? ORDER BY segment',
     rule.rule_id,
     rule.revision,
   );
   const counts = { support: 0, counter: 0, unknown: 0 };
   const reviews = samples.map((s) => {
-    const marks = evidence.filter(
-      (e) => e.job_id === s.job && s.obs.some((x) => x.segment === e.segment),
-    );
+    const marks = evidence.filter((e) => s.obs.some((x) => x.segment === e.segment));
     const manual = marks.length > 0;
     const first = s.obs[0];
     if (!manual && rule.method === 'question' && first.ordinal === 0)
       marks.push({
-        job_id: s.job,
         segment: first.segment,
         verdict: first.question ? 'support' : 'counter',
         reason: first.question ? '首句含问号' : '首句未见问号',
@@ -99,9 +96,7 @@ export function decisions(
     { topic: string; advice: string; source: string; id: string; revision: number }
   >();
   // Last confirmation resolves ties between rules on the same topic.
-  for (const r of [...rules].sort(
-    (a, b) => a.created.localeCompare(b.created) || b.rule_id.localeCompare(a.rule_id),
-  ))
+  for (const r of [...rules].reverse())
     if (r.active)
       choices.set(r.topic, {
         topic: r.topic,
@@ -136,7 +131,7 @@ export function appendRule(
   ).run(rule.rule_id, revision, rule.topic, rule.statement, rule.advice, rule.status);
   if (copy)
     db.prepare(
-      `INSERT INTO style_rule_evidence SELECT rule_id,?,job_id,segment,verdict,reason
+      `INSERT INTO style_rule_evidence SELECT rule_id,?,segment,verdict,reason
  FROM style_rule_evidence WHERE rule_id=? AND revision=?`,
     ).run(revision, rule.rule_id, copy);
 }
@@ -202,6 +197,10 @@ export function revise(db: DatabaseSync, p: Profile, samples: Sample[], view: De
     const s = samples.find((s) => s.obs.some((x) => x.segment === data.segment));
     ensure(s, '请选择本档案中有效的原句');
     const segment = required(data.segment);
+    ensure(
+      r.method !== 'question' || s.obs.some((o) => o.ordinal === 0 && o.segment === segment),
+      '只能核对获准的首句',
+    );
     const verdict = choice(data.verdict, ['support', 'counter', 'unknown', 'clear'] as const);
     appendRule(
       db,
@@ -215,10 +214,9 @@ export function revise(db: DatabaseSync, p: Profile, samples: Sample[], view: De
       segment,
     );
     if (verdict !== 'clear')
-      db.prepare('INSERT INTO style_rule_evidence VALUES(?,?,?,?,?,?)').run(
+      db.prepare('INSERT INTO style_rule_evidence VALUES(?,?,?,?,?)').run(
         r.rule_id,
         next,
-        s.job,
         segment,
         verdict,
         required(data.reason),

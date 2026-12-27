@@ -96,6 +96,7 @@ window.onbeforeunload = (e) => {
 };
 async function refresh() {
   state = await api('library');
+  if (page === 'profiles') await StyleLab.load();
   render();
 }
 function heading(description, actions = '') {
@@ -174,27 +175,7 @@ async function filter() {
           .join('')}</div>`;
 }
 function profiles() {
-  return (
-    heading('按语言和体裁分别统计。每篇文章等权，点击文章可核对参与计算的句子。') +
-    (state.profiles
-      .map(
-        (
-          p,
-        ) => `<section class="card"><div class="spread"><h2>${esc(p.genre)} · ${languages[p.language]}</h2>${tag(p.samples.length + ' 篇可统计原稿', 'good')}</div>
-    ${
-      p.samples.length
-        ? `<div class="metrics">${p.metrics.map((m) => `<div><small>${m.name}</small><strong>${m.value.toFixed(1)}</strong><small>${m.unit}</small></div>`).join('')}</div>
-    ${p.samples.map((s) => `<details><summary>${esc(s.title)} · ${s.sentence_count} 句</summary><p>${s.metrics.map((v, i) => p.metrics[i].name + ' ' + v.toFixed(1)).join('　')}</p>${openDoc(s.id, '核对原文')}</details>`).join('')}`
-        : '<p>暂无有效样本。仅对分析范围内的中文原稿计算指标。</p>'
-    }</section>`,
-      )
-      .join('') ||
-      empty(
-        '还没有可统计的原稿',
-        '添加中文原稿后，这里会显示句长、段落节奏和常用表达的统计。',
-        button('new', '添加文章', '', 'primary'),
-      ))
-  );
+  return StyleLab.render();
 }
 function materials() {
   return (
@@ -461,6 +442,7 @@ document.addEventListener('click', (e) => {
       await refresh();
       return;
     }
+    if (act.startsWith('style-')) return StyleLab.handle(act.slice(6), v);
     switch (act) {
       case 'close':
         if (discard()) modal.close();
@@ -536,7 +518,7 @@ document.addEventListener('click', (e) => {
         const info = await api(path + '/impact');
         if (
           confirm(
-            `彻底删除《${detail.doc.title}》的 ${info.versions} 个版本、${info.files} 份原件引用及相关统计？\n影响 ${info.related.length} 条文章关系和 ${info.materials.length} 条素材。${info.materials.map((m) => m.title).join('、')}\n相关实验备注也将清除。仅有此来源的素材将删除，共享素材需重新核实。此操作无法撤销。`,
+            `彻底删除《${detail.doc.title}》的 ${info.versions} 个版本、${info.files} 份原件引用及相关统计？\n影响 ${info.related.length} 条文章关系和 ${info.materials.length} 条素材。${info.materials.map((m) => m.title).join('、')}\n将移除 ${info.snapshots} 份快照中的来源引用及 ${info.reviews} 个规则版本中的关联标注。相关实验备注也将清除。仅有此来源的素材将删除，共享素材需重新核实。此操作无法撤销。`,
           )
         ) {
           const result = await api(path, { key: info.key }, 'DELETE');

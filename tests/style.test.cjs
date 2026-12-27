@@ -186,3 +186,74 @@ test('S08–09 移除预览、完整重算、快照与当前授权', (t) => {
   db.prepare("UPDATE style_observations SET metrics=json_set(metrics,'$[0]',999)").run();
   assert.equal(show({ without: articles[0].id }).verified, false);
 });
+
+test('S10 从第二版数据库直接升级，保留首句排除、素材修订号和本机用户', async (t) => {
+  const { DatabaseSync } = require('node:sqlite');
+  const { buildApp } = require('../dist/app');
+  const dir = fs.mkdtempSync(path.resolve('private/v2-test-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const db = new DatabaseSync(path.join(dir, 'writing-lab.sqlite'));
+  for (const file of ['001-users.sql', '002-library.sql'])
+    db.exec(fs.readFileSync(path.join('server/db/migrations', file), 'utf8'));
+  db.exec(`PRAGMA user_version=2; BEGIN;
+ INSERT INTO users(user_id) VALUES('author');
+ INSERT INTO documents(id,user_id,title,language,genre,metadata,area,origin,basis,current_id)
+ VALUES('d','author','原稿','zh-CN','记录','{}','library','original','user','v');
+ INSERT INTO document_versions(id,document_id,number,body,digest,origin,parser,style_rev,material_rev)
+ VALUES('v','d',1,'谁？我。','digest','original','old',1,3);
+ INSERT INTO document_segments VALUES('p','v',NULL,'paragraph',0,0,4,'inherit'),
+ ('a','v','p','sentence',0,0,2,'inherit'),('b','v','p','sentence',1,2,4,'inherit');
+ INSERT INTO source_permissions(document_id,version_id,segment_id,purpose) VALUES('d','v','a','style');
+ INSERT INTO analysis_jobs VALUES('j','v','style',1,'lab-2.0','done',8);
+ INSERT INTO style_profiles VALUES('profile','zh-CN','记录');
+ INSERT INTO style_profile_sources VALUES('profile','d','v','j');
+ INSERT INTO style_observations VALUES('j','[1,0,100,1,0,100,0,0]',1,1); COMMIT;`);
+  db.close();
+  for (let i = 0; i < 2; i++) {
+    const app = buildApp(dir);
+    await app.close();
+    const store = openStore(dir);
+    try {
+      assert.equal(store.user, 'author');
+      assert.equal(store.db.prepare('PRAGMA user_version').get().user_version, 6);
+      const version = store.db.prepare('SELECT * FROM document_versions').get();
+      assert.equal(version.style_rev, 2);
+      assert.equal(version.material_rev, 3);
+      const view = styleView(store.db, { profile: 'profile', focus: '基础/第一人称' });
+      assert.equal(view.sources[0].lines[0].text, '我。');
+      assert.equal(view.rules[0].counts.unknown, 1);
+      assert.equal(view.rules[0].revision, 1);
+    } finally {
+      store.db.close();
+    }
+  }
+});
+test('S09 快照无法恢复被排除的句子及其人工判断', (t) => {
+  const { db, docs, add, read, profile, change } = setup(t);
+  const a = add('甲。私有证据内容。');
+  const { show, write } = actions(db, profile());
+  write({ action: 'create', topic: '结尾', statement: '结尾引用例子', advice: '考虑举例' });
+  const rule = show().rules.find((r) => r.method === 'manual').rule_id;
+  const segment = read()[0].obs[1].segment;
+  write({ action: 'evidence', rule, segment, verdict: 'support', reason: '待撤回的标注' });
+  write({ action: 'status', rule, status: 'confirmed' });
+  write({ action: 'snapshot' });
+  const snapshot = show().snapshots[0].id;
+  change(a.id, { action: 'exclude', purpose: 'style', segment, excluded: true });
+  assert.equal(show({ snapshot }).lost, 1);
+  write({ action: 'restore', snapshot });
+  assert.equal(show().samples.length, 0);
+  write({ action: 'reset' });
+  assert.equal(show().choices.length, 0);
+  assert.equal(show({ focus: '基础/平均句长' }).sources[0].lines.length, 1);
+  assert.equal(JSON.stringify(show()).includes('待撤回的标注'), false);
+  change(a.id, { action: 'exclude', purpose: 'style', segment, excluded: false });
+  write({ action: 'restore', snapshot });
+  assert.equal(show().choices[0].source, '归纳');
+  change(a.id, { action: 'enable', enabled: false });
+  assert.equal(show().choices.length, 0);
+  change(a.id, { action: 'enable', enabled: true });
+  assert.equal(show().choices[0].source, '归纳');
+  remove(docs, a.id, impact(docs, a.id).key);
+  assert.equal(db.prepare('SELECT count(*) n FROM style_rule_evidence').get().n, 0);
+});

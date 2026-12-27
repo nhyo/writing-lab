@@ -8,7 +8,7 @@
   "scripts": {
     "build": "tsc",
     "check": "tsc --noEmit",
-    "test:library": "npm run build && node --test tests/service.test.cjs tests/library.test.cjs tests/workspace.test.cjs",
+    "test:library": "npm run build && node --test tests/service.test.cjs tests/library.test.cjs tests/workspace.test.cjs tests/style.test.cjs tests/style-ui.test.cjs",
     "start": "npm run build && node dist/main.js",
     "test": "npm run build && node --test tests/*.test.js tests/*.test.cjs",
     "test:engine": "node --test tests/engine.test.js"

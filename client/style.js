@@ -1,0 +1,363 @@
+'use strict';
+const StyleLab = (() => {
+  let id = '',
+    view,
+    tab = '统计概览';
+  const tabs = ['统计概览', '规则与反例', '我的偏好', '来源与快照'];
+  const statuses = { candidate: '待确认', confirmed: '已确认', disabled: '已停用' };
+  const verdicts = { support: '支持', counter: '反例', unknown: '证据不足' };
+  const b = (act, label, v = '', cls = '') => button('style-' + act, label, v, cls);
+  const fmt = (x) => (x == null ? '—' : Number(x.toFixed(2)).toString());
+  const stamp = (x) => new Date(x.replace(' ', 'T') + 'Z').toLocaleString('zh-CN', { hour12: false });
+  const read = (data = {}) => api('style/view', { profile: id, ...data });
+  const profiles = () => state.profiles.filter((p) => p.language === 'zh-CN');
+  const alternatives = () => profiles().filter((p) => p.id !== id && p.samples.length);
+  const save = async (data) => {
+    const result = await api('style/change', { profile: id, token: view?.token, ...data });
+    id = result.id;
+    if (modal.open) modal.close();
+    await refresh();
+    message('已更新档案');
+  };
+  async function load() {
+    const items = profiles();
+    if (!items.some((p) => p.id === id))
+      id = (items.find((p) => p.samples.length) || items[0])?.id || '';
+    view = id ? await read() : null;
+  }
+  function draw() {
+    const top = heading(
+      '按体裁查看中文原稿。每篇文章等权，点击数字可核对原句。',
+      b('scene', '＋ 新建体裁'),
+    );
+    if (!view)
+      return (
+        top +
+        empty(
+          '还没有可统计的中文原稿',
+          '导入自己的中文文章，或新建体裁，先记录想保留的写作偏好。',
+          button('new', '添加文章', '', 'primary'),
+        )
+      );
+    return (
+      top +
+      `<section class="scene spread"><div class="row"><select aria-label="选择档案" id="style-profile">${profiles()
+        .map((p) => `<option value="${p.id}" ${p.id === id ? 'selected' : ''}>${esc(p.genre)}</option>`)
+        .join(
+          '',
+        )}</select>${tag(view.samples.length + ' 篇原稿', 'good')}<small>${view.samples.reduce((n, s) => n + s.count, 0)} 句</small></div>
+ <div class="row">${alternatives().length ? b('cross', '参考其他体裁') : ''}${b('snapshot', '保存快照', '', 'primary')}</div></section>
+ <div class="style-tabs">${tabs.map((t) => b('tab', t, t, t === tab ? 'chosen' : '')).join('')}</div>
+ ${view.omitted ? `<div class="note">当前组合未使用 ${view.omitted} 篇可用文章。 ${b('reset', '恢复全部可用文章', '', 'link')}</div>` : ''}
+ ${!view.samples.length ? `<div class="note">${esc(view.profile.genre)} 还没有有效样本。${alternatives().length ? '其他体裁的写法可能有差异，可手选参考或继续使用空档案。' : '可添加同体裁中文原稿，或继续记录偏好。'}</div>` : ''}
+ ${[overview, rules, preferences, history][tabs.indexOf(tab)]()}`
+    );
+  }
+  function chart(data, group, other) {
+    return `<div class="chart"><h3>${group}分布</h3>${data.metrics
+      .filter((m) => m.group === group)
+      .map(
+        (m) =>
+          `<button data-act="style-trace" data-value="${esc(other + ',' + m.key)}"><span>${m.name}</span><progress aria-label="${m.name}" max="100" value="${m.value ?? 0}"></progress><strong>${fmt(m.value)}%</strong></button>`,
+      )
+      .join('')}</div>`;
+  }
+  function overview(data = view, other = '') {
+    if (!data.samples.length) return '';
+    const metricButton = (m) =>
+      `<button data-act="style-trace" data-value="${esc(other + ',' + m.key)}"><small>${m.name}</small><strong>${fmt(m.value)}</strong><small>${m.unit}</small></button>`;
+    return `<section class="card"><div class="spread"><h2>行文节奏</h2>${b('method', '计算方法', '', 'link')}</div>
+ <div class="grid rhythm">${chart(data, '句长', other)}${chart(data, '段长', other)}</div>
+ <div class="metrics style-metrics">${data.metrics
+   .filter((m) => m.group === '基础')
+   .map(metricButton)
+   .join('')}</div></section>
+ <section class="card"><h2>用词与标点</h2><p>按每百单位的出现次数排序，点击查看各篇计数。词表按字面匹配，重复表达可能包含主题词。</p>
+ ${['功能词', '连接词', '语气词', '标点', '重复表达']
+   .map((group) => {
+     const terms = data.metrics.filter((m) => m.group === group).sort((a, b) => b.value - a.value);
+     return `<div class="terms"><h3>${group}</h3><div class="row">${terms.map((m) => b('trace', m.name + '　' + fmt(m.value), other + ',' + m.key, 'compact')).join('') || '<small>暂无命中</small>'}</div></div>`;
+   })
+   .join('')}</section>`;
+  }
+  const summary = (r) =>
+    `${r.counts.support} 支持 · ${r.counts.counter} 反例 · ${r.counts.unknown} 证据不足`;
+  function rules() {
+    return (
+      `<div class="spread section-head"><p>每篇只计一次。支持篇数反映样本覆盖情况。</p>${b('edit', '＋ 手工归纳')}</div>` +
+      view.rules
+        .map(
+          (r) => `<section class="card">
+ <div class="spread"><h2>${esc(r.statement)}</h2><div class="row">${tag(r.topic)}${tag(r.active ? '已启用' : r.status === 'confirmed' ? '缺少支持，已退出' : statuses[r.status], r.active ? 'good' : 'warn')}</div></div>
+ <p>${esc(r.advice)} · ${r.method === 'question' ? '首句字面检查' : '作者归纳'} · 第 ${r.revision} 版</p>
+ <div class="row rule-counts">${Object.entries(verdicts)
+   .map(([k, v]) => b('reviews', v + ' ' + r.counts[k], r.rule_id + ',' + k))
+   .join('')}</div>
+ <div class="actions">${b('reviews', '逐篇复核', r.rule_id, 'primary')}${r.counts.support && !r.active ? b('confirm', '确认规则', r.rule_id) : ''}${b('edit', '编辑', r.rule_id)}${r.status !== 'disabled' ? b('disable', '停用', r.rule_id) : ''}</div>
+ <details><summary>规则版本</summary>${view.versions
+   .filter((x) => x.rule_id === r.rule_id)
+   .map(
+     (x) =>
+       `<p>第 ${x.revision} 版 · ${stamp(x.created)} · ${statuses[x.status]} · ${esc(x.topic)}<br>${esc(x.statement)} → ${esc(x.advice)}</p>`,
+   )
+   .join('')}</details></section>`,
+        )
+        .join('')
+    );
+  }
+  function choices(list) {
+    return (
+      list
+        .map(
+          (x) =>
+            `<div class="spread decision"><div>${tag(x.topic, 'good')}　${esc(x.advice)}</div>${x.source === '本次' ? tag(x.source) : b(x.source === '归纳' ? 'reviews' : 'log', x.source + ' · 第 ' + x.revision + ' 版', x.source === '归纳' ? x.id : String(view.preferences.findIndex((p) => p.topic === x.topic && p.genre === x.id && p.revision === x.revision)), 'link')} </div>`,
+        )
+        .join('') || '<p>还没有生效的写作要求。</p>'
+    );
+  }
+  const logLine = (p) =>
+    `<p>${stamp(p.created)} · ${p.genre ? esc(p.genre) : '全局中文'} · ${esc(p.topic)} · 第 ${p.revision} 版 · ${p.active ? '保存' : '撤销'}<br>${esc(p.advice)}　依据为“${esc(p.reason)}”</p>`;
+  function preferences() {
+    return `<section class="card"><div class="spread"><h2>当前采用的写法</h2>${b('trial', '试填本次要求')}</div><p>主题同名时，依次采用本次要求、体裁偏好、全局中文偏好和已确认的归纳。</p>${choices(view.choices)}</section>
+ <section class="card"><div class="spread"><h2>独立偏好</h2>${b('pref', '＋ 记录偏好', '', 'primary')}</div><p>只记录你的选择，保留原有统计。相同范围和主题会追加一个版本。</p>
+ ${view.current.map((p, i) => (p.active ? `<div class="decision spread"><div>${tag(p.genre || '全局中文')} ${esc(p.topic)} · ${esc(p.advice)}</div><div class="row">${b('pref', '修改', i, 'compact')}${b('withdraw', '撤销', i, 'compact')}</div></div>` : '')).join('')}
+ <details><summary>选择记录 · ${view.preferences.length}</summary>${view.preferences.map(logLine).join('')}</details></section>`;
+  }
+  function history() {
+    return `<section class="card"><h2>参与统计的文章</h2><p>预览移除对各项指标和归纳的影响，不修改原文和权限。</p>
+ ${view.samples.map((s) => `<div class="spread decision"><div>${openDoc(s.id, s.title)}　<small>${s.count} 句</small></div>${b('without', '预览移除', s.id, 'compact')}</div>`).join('')}</section>
+ <section class="card"><h2>历史快照</h2><p>快照记录来源组合与版本。查看时按当前权限复算，已删除或范围变化的来源会跳过。</p>
+ ${view.snapshots.map((s, i) => `<div class="spread decision"><div>第 ${view.snapshots.length - i} 份 · ${stamp(s.created)}　${s.size} 篇</div>${b('compare', '对比与回退', s.id, 'compact')}</div>`).join('') || '<p>尚未保存快照。</p>'}</section>`;
+  }
+
+  function form(heading, body, label, submit) {
+    panel(
+      heading,
+      `<form id="style-form">${body}<button class="primary" type="submit">${label}</button></form>`,
+    );
+    const f = $('style-form');
+    for (const el of f.querySelectorAll('input')) {
+      el.required = true;
+      el.maxLength = 500;
+    }
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      const data = Object.fromEntries(new FormData(f));
+      run(() => submit(data));
+    };
+  }
+  async function trace(value) {
+    const [other, ...parts] = value.split(','),
+      focus = parts.join(',');
+    const data = await read({ other, focus }),
+      m = data.metrics.find((x) => x.key === focus);
+    if (!m) throw Error('指标已变化，请重新打开档案');
+    const sd = m.name === '句长标准差';
+    const formula = sd
+      ? '各句长度与本篇均值之差的平方求和，除以句数后开平方。'
+      : m.group === '段长'
+        ? '按段计次，在每段第一句标记命中。'
+        : m.group === '基础' && m.name === '平均段落句数'
+          ? '分子为句数，分母为有效段数。'
+          : m.unit === '%'
+            ? '分子除以分母，再乘以 100%。'
+            : m.unit.includes('100')
+              ? '次数除以分析单位总数，再乘以 100。'
+              : '单位总数除以有效句数或段数。';
+    panel(
+      m.group + ' · ' + m.name,
+      `<h2>${fmt(m.value)} ${m.unit}</h2><p>${formula} ${data.sources.length} 篇等权。${m.unit.includes('100') ? '共 ' + m.total + ' 次，分布在 ' + m.coverage + ' 篇。' : ''}</p>
+ ${data.sources
+   .map(
+     (
+       s,
+       i,
+     ) => `<details ${!i ? 'open' : ''}><summary>${esc(s.title)} · ${fmt(s.value)}</summary><p>分子 ${fmt(s.top)}　分母 ${s.bottom}　权重 1 / ${data.sources.length}</p>
+ ${s.lines.map((l) => `<div class="piece"><small>第 ${l.para + 1} 段 · 长度 ${l.length} · ${sd ? '离差平方' : '分子贡献'} ${fmt(l.hits)}</small><p>${esc(l.text)}</p>${button('source', '定位原句', [s.id, s.version, l.segment].join(','), 'link')}</div>`).join('')}</details>`,
+   )
+   .join('')}`,
+    );
+  }
+  function reviews(r, k) {
+    panel(
+      r.statement,
+      `<p>${summary(r)}</p><p>同篇有人工复核时采用人工标注。多处判断不一致时暂计证据不足。</p>${
+        r.reviews
+          .filter((x) => !k || x.verdict === k)
+          .map(
+            (x) => `<div class="piece">
+ <div class="spread"><h3>${esc(x.title)}</h3>${tag(verdicts[x.verdict], x.verdict === 'support' ? 'good' : 'warn')}</div>
+ <p>${x.manual ? '人工复核' : '本机检查'} · ${esc(x.reason)}</p>
+ ${x.marks.map((m) => `<p>${button('source', verdicts[m.verdict] + ' · 定位原句', [x.id, x.version, m.segment].join(','), 'link')} ${esc(m.reason)} ${x.manual ? b('clear', '移除标注', r.rule_id + ',' + m.segment, 'compact') : ''}</p>`).join('')}
+ ${r.method === 'question' && !x.marks.length ? '' : b('mark', '标注原句', r.rule_id + ',' + x.id, 'compact')}</div>`,
+          )
+          .join('') || '<p>该分类暂无文章。</p>'
+      }`,
+    );
+  }
+  async function compare(key, snapshot) {
+    const data = await read(snapshot ? { snapshot: key } : { without: key });
+    if (data.token !== view.token) throw Error('档案已变化，请刷新');
+    const values = new Map(data.metrics.map((m) => [m.key, m]));
+    const keys = new Set([...view.metrics, ...data.metrics].map((m) => m.key));
+    const snap = view.snapshots.find((s) => s.id === key);
+    panel(
+      snapshot ? '当前档案与历史快照' : '预览移除 · ' + title(key),
+      `<div class="note">${snapshot ? '按当前授权重算，跳过 ' + data.lost + ' 篇。回退只调整来源组合及规则，独立偏好保持现状。' : data.verified ? '与原文全量重算一致，文库没有变化。' : '校验未通过，请先核对数据。'}</div>
+ <h3>文章　${view.samples.length} → ${data.samples.length} 篇</h3><p>${data.samples.map((s) => esc(s.title)).join('、')}</p>
+ ${data.rules.map((r) => `<p>${esc(r.statement)} · 第 ${r.revision} 版 · ${summary(r)} ${tag(r.active ? '可用' : '未启用')}</p>`).join('')}
+ ${
+   snap
+     ? `<p>快照中的偏好版本　${
+         JSON.parse(snap.preferences)
+           .map((p) => esc(p.topic) + ' v' + p.revision)
+           .join('、') || '无'
+       }</p>`
+     : ''
+ }
+ <p>— 表示没有有效样本或该表达未入选。词频按每百单位计，比例按百分数计。</p><div class="comparison"><strong>指标</strong><strong>当前</strong><strong>${snapshot ? '快照' : '移除后'}</strong>
+ ${[...keys]
+   .map((k) => {
+     const old = view.metrics.find((x) => x.key === k),
+       next = values.get(k);
+     return `<span>${esc(k.replace('/', ' · '))}</span><span>${fmt(old?.value ?? (view.samples.length && !k.startsWith('重复表达/') ? 0 : null))}</span><span>${fmt(next?.value ?? (data.samples.length && !k.startsWith('重复表达/') ? 0 : null))}</span>`;
+   })
+   .join('')}</div>
+ ${snapshot ? b('restore', '回退到此组合', key, 'primary') : openDoc(key, '打开文章，调整风格用途')}`,
+    );
+  }
+  async function handle(act, v) {
+    const [rid, arg] = v.split(',');
+    const r = view?.rules.find((x) => x.rule_id === rid);
+    const pref = view?.current[Number(v)];
+    switch (act) {
+      case 'tab':
+        tab = v;
+        render();
+        break;
+      case 'scene':
+        return form('新建或打开体裁', input('genre', '中文体裁'), '打开档案', (data) => {
+          tab = tabs[0];
+          return save({ action: 'scene', ...data });
+        });
+      case 'method':
+        return panel(
+          '计算方法',
+          `<p>汉字逐字计，拉丁字母和数字连续串沿用原引擎分词。每个有效行是一段，只计算获准的原句。短句最多 15 个单位。</p><p>每篇先计算比例或频率，再按篇取平均。句长标准差采用总体公式。标点逐个计数，语气词等只做字面匹配。</p><p>重复表达在连续汉字中取 4–8 字片段，保留至少两篇都出现的片段，优先展示覆盖篇数多的前 12 项。</p>`,
+        );
+      case 'cross':
+        return panel(
+          '手选参考体裁',
+          `<p>仅在此处查看，不改变当前统计、规则或授权。</p><div class="actions">${alternatives()
+            .map((p) => b('borrow', p.genre + ' · ' + p.samples.length + ' 篇', p.id))
+            .join('')}</div>`,
+        );
+      case 'borrow': {
+        const data = await read({ other: v });
+        return panel('参考 · ' + data.source.genre, overview(data, v));
+      }
+      case 'trace':
+        return trace(v);
+      case 'reviews':
+        return reviews(r, arg);
+      case 'mark': {
+        const data = await read({ document: arg });
+        return form(
+          '复核 · ' + title(arg),
+          select(
+            'segment',
+            '选择原句',
+            Object.fromEntries(
+              data.lines
+                .filter((l) => r.method !== 'question' || l.ordinal === 0)
+                .map((l) => [l.segment, l.text]),
+            ),
+          ) +
+            select('verdict', '判断', verdicts, 'unknown') +
+            input('reason', '判断依据') +
+            '<p>同句再次标注会替换当前判断，并生成新的规则版本。</p>',
+          '保存标注',
+          (x) => save({ action: 'evidence', rule: rid, ...x }),
+        );
+      }
+      case 'clear':
+        return save({ action: 'evidence', rule: rid, verdict: 'clear', segment: arg });
+      case 'edit':
+        return form(
+          r ? '编辑规则' : '手工归纳',
+          input('topic', '主题', r?.topic) +
+            (r?.method === 'question'
+              ? `<p>固定观察 · ${esc(r.statement)}</p>`
+              : input('statement', '观察描述', r?.statement)) +
+            input('advice', '使用建议', r?.advice) +
+            '<p>修改后需重新核对证据并确认。旧版本保留在历史中。</p>',
+          '保存候选',
+          (x) => save({ action: r ? 'edit' : 'create', rule: rid, statement: r?.statement, ...x }),
+        );
+      case 'confirm':
+      case 'disable':
+        return save({
+          action: 'status',
+          rule: rid,
+          status: act === 'confirm' ? 'confirmed' : 'disabled',
+        });
+      case 'log':
+        return panel('偏好选择记录', logLine(view.preferences[Number(v)]));
+      case 'pref':
+        return form(
+          v ? '修改偏好' : '记录偏好',
+          (v
+            ? `<p>${esc(pref.genre || '全局中文')} · ${esc(pref.topic)}</p>`
+            : select('scope', '适用范围', { genre: view.profile.genre, global: '全局中文' }) +
+              input('topic', '主题')) +
+            input('advice', '写作要求', v ? pref.advice : '') +
+            input('reason', '选择理由'),
+          '保存偏好',
+          (x) =>
+            save({
+              action: 'preference',
+              active: true,
+              ...(v ? { scope: pref.genre ? 'genre' : 'global', topic: pref.topic } : {}),
+              ...x,
+            }),
+        );
+      case 'withdraw':
+        return form('撤销 · ' + pref.topic, input('reason', '撤销理由'), '确认撤销', (x) =>
+          save({
+            action: 'preference',
+            scope: pref.genre ? 'genre' : 'global',
+            topic: pref.topic,
+            active: false,
+            ...x,
+          }),
+        );
+      case 'trial':
+        return form(
+          '仅预览本次要求',
+          input('topic', '主题') + input('advice', '本次写作要求'),
+          '查看优先顺序',
+          async (x) => panel('本次预览', choices((await read(x)).choices) + '<p>未写入长期偏好。</p>'),
+        );
+      case 'snapshot':
+        tab = tabs[3];
+        return save({ action: 'snapshot' });
+      case 'compare':
+      case 'without':
+        return compare(v, act === 'compare');
+      case 'restore':
+        if (confirm('将按当前授权恢复来源组合和规则。是否继续？'))
+          return save({ action: 'restore', snapshot: v });
+        break;
+      case 'reset':
+        return save({ action: 'reset' });
+    }
+  }
+  document.addEventListener('change', (e) => {
+    if (e.target.id === 'style-profile')
+      run(async () => {
+        id = e.target.value;
+        await refresh();
+      });
+  });
+  return { load, handle, render: draw };
+})();

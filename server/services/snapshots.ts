@@ -54,7 +54,7 @@ export function restore(db: DatabaseSync, p: Profile, all: Sample[], view: Decis
   db.prepare('DELETE FROM style_omissions WHERE profile_id=?').run(p.id);
   for (const s of all)
     if (!old.samples.includes(s)) db.prepare('INSERT INTO style_omissions VALUES(?,?)').run(p.id, s.id);
-  for (const r of view.rules) {
+  for (const r of [...view.rules].reverse()) {
     const source = old.rules.find((v) => v.rule_id === r.rule_id);
     // Newer rules remain auditable. Only eligible evidence can substantiate a restored rule.
     if (!source) appendRule(db, { ...r, status: 'disabled' }, r.revision + 1, r.revision);

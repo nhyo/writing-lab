@@ -87,7 +87,7 @@ export function styleView(db: DatabaseSync, data: Fields) {
   if (data.document) {
     const s = current.find((x) => x.id === data.document);
     ensure(s, '来源已变化');
-    return { lines: s.obs.map(({ segment, text }) => ({ segment, text })), token };
+    return { lines: s.obs.map(({ segment, text, ordinal }) => ({ segment, text, ordinal })), token };
   }
   return { ...base, ...view, ...describe(current, focus), samples: list(current) };
 }

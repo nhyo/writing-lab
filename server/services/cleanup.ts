@@ -51,10 +51,25 @@ export function impact(docs: Documents, id: string) {
        JOIN document_versions v ON v.id=s.version_id WHERE v.document_id=?) ORDER BY id`,
     )
     .all(id);
-  const key = digest(JSON.stringify([doc.revision, versions, materials, related, imports, refs]));
+  const snapshots = db
+    .prepare(
+      'SELECT snapshot FROM snapshot_sources JOIN document_versions ON version_id=id WHERE document_id=? ORDER BY snapshot',
+    )
+    .all(id);
+  const reviews = db
+    .prepare(
+      `SELECT DISTINCT rule_id,revision FROM style_rule_evidence e JOIN document_segments s ON s.id=e.segment
+ JOIN document_versions v ON v.id=s.version_id WHERE v.document_id=? ORDER BY rule_id,revision`,
+    )
+    .all(id);
+  const key = digest(
+    JSON.stringify([doc.revision, versions, materials, related, imports, refs, snapshots, reviews]),
+  );
   return {
     key,
     versions: versions.length,
+    snapshots: snapshots.length,
+    reviews: reviews.length,
     files: versions.filter((v) => v.file_id).length,
     materials,
     related,
