@@ -54,7 +54,7 @@ test('S10 档案界面 · 证据、偏好、体裁预览、重启和窄屏回退
     await page.goto(await app.listen({ port: 0, host: '127.0.0.1' }));
     await click('写作风格');
     await page.selectOption('#style-profile', { label: '技术随笔' });
-    await see('2 篇原稿');
+    await see('2 篇样本');
   };
   await start();
   await shot('style-overview');
@@ -103,7 +103,7 @@ test('S10 档案界面 · 证据、偏好、体裁预览、重启和窄屏回退
   await click('课程报告 · 1 篇');
   await see('参考 · 课程报告');
   await click('关闭');
-  await see('0 篇原稿');
+  await see('0 篇样本');
   await page.goto('about:blank');
   app.server.closeAllConnections();
   await app.close();

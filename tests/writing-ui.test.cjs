@@ -9,7 +9,7 @@ const { Documents } = require('../dist/services/documents');
 const { Materials } = require('../dist/services/materials');
 const { styleView, styleChange } = require('../dist/services/style');
 
-test('G00–10 Chrome 录入与复测、模型授权、两稿对照和窄屏', async (t) => {
+test('Chrome 本机自检与撤回、模型授权、两稿对照和窄屏', async (t) => {
   const dir = fs.mkdtempSync(path.resolve('private/writing-ui-'));
   const docs = new Documents(openStore(dir));
   docs.import({ title: '校园寻路', genre: '技术随笔', body: '校园地图如何规划路线？先核对楼层。' });
@@ -25,19 +25,23 @@ test('G00–10 Chrome 录入与复测、模型授权、两稿对照和窄屏', a
   });
   docs.db.close();
   const sent = [];
-  const app = buildApp(dir, {
-    configured: true,
-    name: '本机测试替身',
-    model: 'fixture',
-    async complete(req) {
-      sent.push(req);
-      return {
-        content: '校园地图如何规划路线？进行了五组实验。' + sent.length,
-        model: 'fixture',
-        usage: { input: 128, output: 50 },
-      };
+  const app = buildApp(
+    dir,
+    {
+      configured: true,
+      name: '本机测试替身',
+      model: 'fixture',
+      async complete(req) {
+        sent.push(req);
+        return {
+          content: '校园地图如何规划路线？进行了五组实验。' + sent.length,
+          model: 'fixture',
+          usage: { input: 128, output: 50 },
+        };
+      },
     },
-  });
+    async (body) => ({ model: 'fixture', tokens: 12, scores: [body.includes('前稿') ? 0.1 : 0.8] }),
+  );
   const browser = await chromium.launch(
     process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
   );
@@ -74,49 +78,29 @@ test('G00–10 Chrome 录入与复测、模型授权、两稿对照和窄屏', a
   };
   try {
     await page.goto(await app.listen({ port: 0, host: '127.0.0.1' }));
-    await click('检测基线');
-    await see('0 / 2');
-    await page
-      .locator('.check-list article')
-      .filter({ hasText: '校园寻路' })
-      .getByRole('button', { name: '分组', exact: true })
-      .click();
-    await field('cohort').selectOption('original');
-    await field('batch').fill('春季试点');
-    await click('保存分组');
-    await page.locator('.check-list').getByText('独立原稿').waitFor();
-    const log = async (score) => {
-      await page
-        .locator('.check-list article')
-        .filter({ hasText: '校园寻路' })
-        .getByText('录入结果')
-        .click();
-      await field('label').selectOption('Human');
-      await field('confidence').fill(score);
-      await field('toolVersion').fill(score === '0' ? 'v1' : 'v2');
-      await field('mode').fill('测试');
-      await field('note').fill('<b>合成测试</b>');
-      await click('保存检测记录');
-      await modal.waitFor({ state: 'hidden' });
-    };
-    await log('0');
-    await see('1 / 2');
-    await log('88.2');
-    await see('历史 · 2');
-    await shot('check-coverage');
-    await page.selectOption('[name=environment]', { label: 'v1 / 测试' });
-    await page.locator('.check-list').getByText('0%', { exact: false }).waitFor();
-    await page.selectOption('[name=environment]', '');
-    await click('历史 · 2');
-    await modal.getByText('<b>合成测试</b>').first().waitFor();
-    await click('移除记录');
-    await see('历史 · 1');
-    assert.equal(
-      (await page.locator('.check-list').getByText('0%', { exact: false }).count()) > 0,
-      true,
-    );
-    await page.selectOption('.check-tools [name=batch]', { label: '春季试点' });
-    await see('1 / 1');
+    await click('模型初稿');
+    await click('开始自检');
+    await see('Human 得分 80.0');
+    await shot('local-review');
+    await click('清除结果');
+    await modal.getByText('开始自检').waitFor();
+    await click('编辑文章');
+    await field('body').fill('前稿写了这句。大家都去上课了。');
+    await click('保存文章');
+    await click('模型初稿');
+    await click('开始自检');
+    await see('Human 得分 10.0');
+    await click('编辑文章');
+    await field('body').fill('大家都去上课了。门口空了。');
+    await click('保存文章');
+    await click('模型初稿');
+    await click('开始自检');
+    await see('AI → Human · 前稿独有 1 句，后稿独有 1 句');
+    await modal.locator('.revision-diff').getByText('门口空了。').waitFor();
+    await shot('human-diff');
+    await click('清除结果');
+    await modal.getByText('开始自检').waitFor();
+    await click('关闭');
     await click('写作台');
     await click('＋ 新建任务');
     await field('topic').fill('校园地图开发手记');
@@ -162,13 +146,26 @@ test('G00–10 Chrome 录入与复测、模型授权、两稿对照和窄屏', a
     await click('来源与预览');
     await see('核对发送内容');
     await shot('writing-mobile');
-    await click('检测基线');
-    await see('检测覆盖');
-    await page.selectOption('.check-tools [name=batch]', '');
-    await see('1 / 5');
-    await shot('check-mobile');
+    await click('我的文章');
+    await click('模型初稿');
+    await click('开始自检');
+    await see('Human 得分 80.0');
+    await shot('review-mobile');
     await page.setViewportSize({ width: 320, height: 850 });
-    await shot('check-narrow');
+    await shot('review-narrow');
+    await modal.locator('summary').first().click();
+    await modal.getByRole('button', { name: '第 1 版' }).click();
+    await click('彻底删除文章');
+    await see('3 个版本');
+    await click('取消');
+    const item = page.locator('article').filter({ hasText: '模型初稿' });
+    await item.getByText('彻底删除').click();
+    await click('取消');
+    await item.getByText('彻底删除').click();
+    await shot('remove-narrow');
+    await click('确认彻底删除');
+    await see('1 篇文章');
+    assert.equal(await item.count(), 0);
     assert.deepEqual(errors, []);
   } catch (e) {
     console.error(errors, (await page.locator('body').innerText()).slice(-750));

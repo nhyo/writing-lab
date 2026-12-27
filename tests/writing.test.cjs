@@ -9,7 +9,6 @@ const { Writing } = require('../dist/services/writing');
 const { DeepSeek } = require('../dist/services/provider');
 const { styleView, styleChange } = require('../dist/services/style');
 const { impact, remove } = require('../dist/services/cleanup');
-const { baseline } = require('../dist/services/baseline');
 const { rank } = require('../dist/services/matching');
 
 function setup(t) {
@@ -216,7 +215,7 @@ test('G09–10 同题范例和档案对照、用量与历史隔离', async (t) =
   assert.equal(runs[0].usage, null);
   assert.equal(runs[0].sources.length, 2);
   assert.equal(runs[0].sources.find((x) => x.kind === 'advice').rule_revision, 2);
-  assert.equal(baseline(db).filter((x) => x.area === 'history').length, 2);
+  assert.equal(docs.list().filter((x) => x.area === 'history').length, 2);
   assert.equal(db.prepare('SELECT count(*) n FROM style_observations').get().n, 1);
   assert.equal(options('facts').length, 1);
   const manual = writing.manual({ task: card.id, revision: 1, body: '外部成稿。' });
@@ -293,7 +292,27 @@ test('G09 原句重合与角色数字复核、撤销用途和删除历史', asyn
   assert.equal(writing.history(card.id)[0].sources.length, 0);
   remove(docs, output.id, impact(docs, output.id).key);
   assert.equal(writing.history(card.id)[0].output, null);
-  assert.equal(baseline(db).length, 0);
+  assert.equal(docs.list().length, 0);
+});
+
+test('历史稿按 Human 选为范例，清除结果后旧预览失效', async (t) => {
+  const { docs, writing, card, options, preview, send, sent } = setup(t);
+  const { localReview } = require('../dist/services/local-review');
+  const check = localReview(docs, async () => ({ model: 'fixture', scores: [0.94], tokens: 8 }));
+  const out = writing.manual({
+    task: card.id,
+    revision: 1,
+    condition: 'edited',
+    body: '校园地图怎么走？',
+  });
+  await check(out);
+  const ex = options().find((s) => s.kind === 'example');
+  assert.equal(ex.version, out.version);
+  const ticket = preview('draft', [ex.key]);
+  await check({ ...out, clear: true });
+  await assert.rejects(send(ticket));
+  assert.equal(sent.length, 0);
+  assert.equal(options().length, 0);
 });
 
 test('G03 统计可独立使用，文库变化后核对页不伪造历史数值', async (t) => {

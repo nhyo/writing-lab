@@ -332,7 +332,8 @@ dialog::backdrop {
   margin-bottom: 16px;
 }
 #panel > .spread:first-child h2 {
-  max-width: 78%;
+  flex: 1;
+  min-width: 0;
 }
 #panel .actions {
   margin-top: 16px;
@@ -671,60 +672,6 @@ summary {
   }
 }
 
-.check-tools {
-  margin-top: 14px;
-  gap: 16px;
-}
-.check-tools select,
-.check-tools input {
-  max-width: 100%;
-  width: 100%;
-}
-.coverage,
-.coverage > .row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 14px 30px;
-}
-.coverage {
-  margin: 22px 0;
-}
-.coverage strong {
-  font-size: 32px;
-  line-height: 1.25;
-  color: var(--green);
-  font-variant-numeric: tabular-nums;
-}
-.check-table {
-  overflow-x: auto;
-}
-.check-table table {
-  white-space: nowrap;
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 14px;
-  text-align: left;
-  margin-top: 16px;
-}
-.check-table :is(td, th) {
-  padding: 10px 14px;
-  border-top: 1px solid var(--line);
-}
-.check-table thead {
-  background: #f5f8f6;
-  color: var(--muted);
-}
-.check-list {
-  margin-top: 15px;
-}
-.check-list .badges {
-  margin-top: 8px;
-}
-.check-list .body {
-  min-width: 0;
-}
 @media (max-width: 1000px) {
   .bar {
     gap: 14px;
@@ -742,17 +689,6 @@ summary {
   }
   nav button {
     height: 38px;
-  }
-  .check-tools {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0 12px;
-  }
-  .check-tools label {
-    margin: 6px 0;
-  }
-  .coverage > .row {
-    justify-content: flex-start;
   }
 }
 
@@ -825,43 +761,25 @@ summary {
   }
 }
 
-.checks progress {
-  width: 100%;
-  display: block;
-  accent-color: var(--green);
-  height: 10px;
-  margin: 0 0 14px;
+#panel .local-review .actions {
+  margin-top: 0;
 }
-.check-tools label {
+.local-review > p,
+.revision-diff .grid {
+  margin-top: 10px;
+}
+.revision-diff section {
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.check-list .entry > div {
-  min-width: 0;
-  overflow-wrap: anywhere;
+.revision-diff p {
+  margin-top: 6px;
 }
-@media (min-width: 801px) {
-  .check-tools {
-    display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-  .check-tools label:first-child {
-    grid-column: span 1;
-  }
+.revision-diff section:last-child strong {
+  color: var(--green);
 }
-@media (max-width: 800px) {
-  .coverage > .row {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 14px;
-    width: 100%;
-  }
-  .coverage h3 small {
-    display: block;
-  }
-  .check-table th:first-child {
-    position: sticky;
-    left: 0;
-    background: #f5f8f6;
+@media (min-width: 410px) and (max-width: 800px) {
+  nav {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }

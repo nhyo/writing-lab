@@ -31,7 +31,9 @@ export function segment(db: DatabaseSync, version: string, body: string) {
 }
 
 export function eligible(db: DatabaseSync, doc: Doc, purpose: Purpose) {
-  if (!doc.enabled || doc.area !== 'library' || doc.origin !== 'original') return [];
+  if (purpose === 'style') {
+    if (!db.prepare('SELECT 1 FROM style_candidates WHERE version_id=?').get(doc.current_id)) return [];
+  } else if (!doc.enabled || doc.area !== 'library' || doc.origin !== 'original') return [];
   const exclusions = rows<{ segment_id: string | null }>(
     db,
     'SELECT segment_id FROM source_permissions WHERE document_id=? AND purpose=? AND (version_id IS NULL OR version_id=?)',
@@ -59,7 +61,9 @@ export function finishJob(db: DatabaseSync, id: string, count: number) {
         `UPDATE analysis_jobs SET status='done',result_count=?
     WHERE id=? AND status='waiting' AND EXISTS (
       SELECT 1 FROM document_versions v JOIN documents d ON d.current_id=v.id
-      WHERE v.id=analysis_jobs.version_id AND d.enabled=1 AND d.origin='original' AND d.area='library'
+      WHERE v.id=analysis_jobs.version_id AND d.enabled=1 AND (
+        (analysis_jobs.purpose='style' AND v.id IN (SELECT version_id FROM style_candidates)) OR
+        (analysis_jobs.purpose='material' AND d.origin='original' AND d.area='library'))
       AND (CASE analysis_jobs.purpose WHEN 'style' THEN v.style_rev ELSE v.material_rev END)=analysis_jobs.revision)`,
       )
       .run(count, id).changes === 1
@@ -82,8 +86,8 @@ export function refresh(db: DatabaseSync, id: string, targets: readonly Purpose[
         "DELETE FROM style_observations WHERE job_id IN (SELECT id FROM analysis_jobs WHERE status='invalid')",
       ).run();
     }
-    if (doc.area !== 'library') continue;
     const input = eligible(db, doc, purpose);
+    if (doc.area !== 'library' && !input.length) continue;
     const job = uuid();
     db.prepare(
       'INSERT INTO analysis_jobs(id,version_id,purpose,revision,method,status) VALUES(?,?,?,?,?,?)',

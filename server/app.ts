@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { InputError, fields, string } from './services/common';
 import { styleView, styleChange } from './services/style';
 import { Documents } from './services/documents';
-import { baseline, record } from './services/baseline';
+import { localReview, type Detector } from './services/local-review';
 import { Materials } from './services/materials';
 import { profiles, upgradeStatistics } from './services/analysis';
 import { experiments, importLegacy } from './services/legacy';
@@ -16,7 +16,7 @@ import { Writing } from './services/writing';
 import { review } from './services/review';
 import type { Provider } from './services/provider';
 
-export function buildApp(folder?: string, provider?: Provider) {
+export function buildApp(folder?: string, provider?: Provider, detector?: Detector) {
   const app = Fastify({ bodyLimit: 32 * 1024 * 1024, logger: false });
   const store = openStore(folder);
   const token = randomUUID();
@@ -66,7 +66,7 @@ export function buildApp(folder?: string, provider?: Provider) {
   for (const [url, path, type] of [
     ['/', 'client/index.html', 'text/html'],
     ['/style.js', 'client/style.js', 'text/javascript'],
-    ['/baseline.js', 'client/baseline.js', 'text/javascript'],
+    ['/review.js', 'client/review.js', 'text/javascript'],
     ['/writing.js', 'client/writing.js', 'text/javascript'],
     ['/app.js', 'client/app.js', 'text/javascript'],
     ['/style.css', 'client/style.css', 'text/css'],
@@ -77,7 +77,8 @@ export function buildApp(folder?: string, provider?: Provider) {
     );
   app.post('/api/style/view', async (req) => styleView(store.db, fields(req.body)));
   app.post('/api/style/change', async (req) => styleChange(store.db, fields(req.body)));
-  app.get('/api/baseline', async () => baseline(store.db));
+  const selfCheck = localReview(docs, detector);
+  app.post('/api/local-review', async (req) => selfCheck(fields(req.body)));
   app.get('/api/writing', async () => writing.list());
   app.get('/api/writing/:id/review', async (req) => review(docs, string(fields(req.params).id)));
   app.get('/api/writing/:id/history', async (req) => writing.history(string(fields(req.params).id)));
@@ -87,7 +88,6 @@ export function buildApp(folder?: string, provider?: Provider) {
   app.post('/api/writing/send', async (req) => writing.send(fields(req.body)));
   app.post('/api/writing/cancel', async (req) => writing.cancel(string(fields(req.body).ticket)));
   app.post('/api/writing/import', async (req) => writing.manual(fields(req.body)));
-  app.post('/api/baseline', async (req) => record(store.db, fields(req.body)));
   app.get('/api/library', async () => ({
     documents: docs.list(),
     profiles: profiles(store.db),

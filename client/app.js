@@ -21,7 +21,6 @@ const pages = {
   profiles: '写作风格',
   materials: '个人素材',
   legacy: '旧实验',
-  baseline: '检测基线',
   writing: '写作台',
 };
 const tag = (s, cls = '') => `<span class="tag ${cls}">${esc(s)}</span>`;
@@ -45,6 +44,12 @@ let state,
   busy = false,
   dirty = false;
 const title = (id) => state.documents.find((d) => d.id === id)?.title || '来源已删除';
+function sourceBadge(d) {
+  if (!d?.label) return '';
+  return d.label === 'Human' && ['ai', 'unknown'].includes(d.origin) && d.language === 'zh-CN'
+    ? tag('人类来源 · 自检 Human', 'good')
+    : tag('自检 · ' + d.label);
+}
 const openDoc = (id, label = title(id), cls = 'link') => button('open', label, id, cls);
 function message(text) {
   clearTimeout(noticeTimer);
@@ -104,7 +109,6 @@ window.onbeforeunload = (e) => {
 async function refresh() {
   state = await api('library');
   if (page === 'profiles') await StyleLab.load();
-  if (page === 'baseline') await Baseline.load();
   if (page === 'writing') await Writer.load();
   render();
 }
@@ -129,10 +133,7 @@ function render() {
     ? `<div class="note">还有 ${state.pending} 份原件待清理。 ${button('cleanup', '重试清理')}</div>`
     : '';
   $('app').innerHTML =
-    warning +
-    { library, profiles, materials, legacy, baseline: Baseline.dashboard, writing: Writer.dashboard }[
-      page
-    ]();
+    warning + { library, profiles, materials, legacy, writing: Writer.dashboard }[page]();
   if (page === 'library') {
     for (const id of ['query', 'genre', 'status']) $(id).oninput = filter;
     filter();
@@ -182,8 +183,8 @@ async function filter() {
             (
               d,
             ) => `<article class="entry"><div class="body">${openDoc(d.id, d.title, 'title')}<p>${esc(d.preview)}</p>
-    <div class="badges">${tag(d.genre, 'good')}${tag(languages[d.language])}${tag(origins[d.origin])}${d.tags ? tag(d.tags) : ''}<small>第 ${d.number} 版</small></div></div>
-    <div>${!d.enabled ? tag('已禁用', 'warn') : `<small>风格 · ${statuses[d.style]}<br>素材 · ${statuses[d.material]}</small>`}</div>${openDoc(d.id, '查看文章', 'compact')}</article>`,
+    <div class="badges">${tag(d.genre, 'good')}${tag(languages[d.language])}${tag(origins[d.origin])}${sourceBadge(d)}${d.tags ? tag(d.tags) : ''}<small>第 ${d.number} 版</small></div></div>
+    <div>${!d.enabled ? tag('已禁用', 'warn') : `<small>风格 · ${statuses[d.style]}<br>素材 · ${statuses[d.material]}</small>`}</div><div class="actions">${openDoc(d.id, '查看文章', 'compact')}${button('delete', '彻底删除', d.id, 'danger compact')}</div></article>`,
           )
           .join('')}</div>`;
 }
@@ -303,15 +304,15 @@ async function open(id, version = '', focus = '') {
   panel(
     d.title,
     `<div class="badges">${tag(d.genre, 'good')}${tag(languages[d.language])}${tag(origins[current ? d.origin : v.origin])}${tag('第 ' + v.number + ' 版')}${!d.enabled ? tag('已禁用', 'warn') : ''}</div>
-  <div class="actions">${editable ? (current ? button('edit', '编辑文章', '', 'primary') + button('toggle', d.enabled ? '禁用文章' : '启用文章') + exclusion('style') + exclusion('material') : button('restore', '恢复为新版', '', 'primary')) : ''}</div>
-  <p>${editable ? '默认不逐字复用或跨体裁使用。模型外发须在写作台逐次确认。' : '旧实验记录，仅供查阅。'}${v.body.length > 100000 ? '长文已完整保存。' : ''}</p>
+  <div class="actions">${editable ? (current ? button('edit', '编辑文章', '', 'primary') + button('toggle', d.enabled ? '禁用文章' : '启用文章') + exclusion('style') + exclusion('material') : button('restore', '恢复为新版', '', 'primary')) : ''}${button('delete', '彻底删除文章', d.id, 'danger')}</div>
+  <p>${editable ? '默认不逐字复用或跨体裁使用。模型外发须在写作台逐次确认。' : '历史记录，仅供查阅。'}${v.body.length > 100000 ? '长文已完整保存。' : ''}</p>
   ${attachments.map((f) => `<small>本机原件 · ${esc(f.name)} · ${f.size} 字节</small>`).join('')}
   ${current && editable && state.documents.find((row) => row.id === id)?.style === 'waiting' ? '<div class="note">正文已保存。仅计算不超过 6,000 个分析单位、100,000 个字符的中文稿。分句范围变化时也会暂停计算。</div>' : ''}
   ${relations.map((r) => `<p>${r.source_id === id ? '关联稿件' : '来源文章'}　${button('source', title(r.source_id === id ? r.target_id : r.source_id), r.source_id === id ? [r.target_id, r.target_version].join(',') : [r.source_id, r.source_version].join(','), 'link')}</p>`).join('')}
-  <details><summary>版本记录 · ${versions.length}</summary>${versions.map((r) => `<div class="spread piece">${button('version', '第 ' + r.number + ' 版', r.id, 'link')}<small>${r.created_at} UTC</small></div>`).join('')}</details>
+  <details><summary>版本记录 · ${versions.length}</summary>${versions.map((r) => `<div class="spread piece">${button('version', '第 ' + r.number + ' 版', r.id, 'link')}<small>${esc(r.label)} ${r.created_at} UTC</small></div>`).join('')}</details>
+  ${await ReviewUI.render(detail)}
   <div class="prose">${esc(v.body)}</div>
-  <details id="segments"><summary>逐句查看 · 证据与排除范围</summary><div id="pieces"></div></details>
-    <div class="actions">${button('check-log', '录入 GPTZero 结果', v.id)}${current ? button('delete', '彻底删除文章', '', 'danger') : ''}</div>`,
+  <details id="segments"><summary>逐句查看 · 证据与排除范围</summary><div id="pieces"></div></details>`,
   );
   const renderPieces = () => {
     if ($('pieces').childElementCount) return;
@@ -456,7 +457,6 @@ document.addEventListener('click', (e) => {
       return;
     }
     if (act.startsWith('style-')) return StyleLab.handle(act.slice(6), v);
-    if (act.startsWith('check-')) return Baseline.handle(act.slice(6), v);
     if (act.startsWith('write-')) return Writer.handle(act.slice(6), v);
     switch (act) {
       case 'close':
@@ -528,19 +528,35 @@ document.addEventListener('click', (e) => {
         await api('cleanup', {});
         await refresh();
         break;
+      case 'inspect':
+      case 'clear-review': {
+        const id = detail.doc.id;
+        message(act === 'inspect' ? '正在本机自检，文章不会上传…' : '正在清除…');
+        await api('local-review', { version: v, clear: act === 'clear-review' });
+        await refresh();
+        await open(id, v);
+        break;
+      }
       case 'delete': {
-        const path = 'documents/' + detail.doc.id;
+        const path = 'documents/' + v;
         const info = await api(path + '/impact');
-        if (
-          confirm(
-            `彻底删除《${detail.doc.title}》的 ${info.versions} 个版本、${info.files} 份原件引用及相关统计？\n影响 ${info.related.length} 条文章关系和 ${info.materials.length} 条素材。${info.materials.map((m) => m.title).join('、')}\n将移除 ${info.snapshots} 份快照中的来源引用及 ${info.reviews} 个规则版本中的关联标注。同时移除 ${info.checks} 条检测记录及 ${info.runs} 次写作的关联来源。已生成的历史稿会保留，请按需单独删除。相关实验备注也将清除。仅有此来源的素材将删除，共享素材需重新核实。此操作无法撤销。`,
-          )
-        ) {
-          const result = await api(path, { key: info.key }, 'DELETE');
-          modal.close();
-          await refresh();
-          message(result.pending ? '文章已移除，原件清理待重试' : '已删除文库中的文章');
-        }
+        panel(
+          '彻底删除《' + info.title + '》？',
+          `<div class="note">当前版本 · ${esc(info.preview)}</div><p>将删除整篇文章的 <strong>${info.versions} 个版本</strong>、${info.files} 份原件引用、${info.checks} 条本机自检结果和相关统计。此操作无法撤销。</p>
+        <p>同时移除 ${info.related.length} 条文章关系、${info.snapshots} 份快照、${info.reviews} 个规则版本和 ${info.runs} 次写作中的相关引用。关联的实验备注也会清除。</p>
+        <p>影响 ${info.materials.length} 条素材。${info.materials.length ? esc(info.materials.map((m) => m.title).join('、')) + '。仅有此来源的素材会删除，共享素材需重新核实。' : ''}</p>
+        <p>其他文章、独立保存的历史稿与文库之外的原文件会保留。</p>
+        <div class="actions">${button('close', '取消')}${button('remove-confirm', '确认彻底删除', v + ',' + info.key, 'danger')}</div>`,
+        );
+        break;
+      }
+      case 'remove-confirm': {
+        const [id, key] = v.split(',');
+        const result = await api('documents/' + id, { key }, 'DELETE');
+        detail = undefined;
+        modal.close();
+        await refresh();
+        message(result.pending ? '文章已移除，原件清理待重试' : '已从本机文库彻底删除文章');
         break;
       }
     }

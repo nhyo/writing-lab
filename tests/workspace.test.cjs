@@ -120,6 +120,7 @@ test('本机文库 · 导入、证据、编辑、重启、排除、删除及窄�
     await shot('library-detail');
     assert.equal(await page.locator('dialog').evaluate((d) => d.scrollWidth <= d.clientWidth + 1), true);
     await click('彻底删除文章');
+    await click('确认彻底删除');
     await see('2 篇文章');
     await click('个人素材');
     await see('还没有个人素材');

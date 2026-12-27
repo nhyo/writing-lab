@@ -233,7 +233,7 @@ export class Documents {
   list() {
     return rows<Doc>(
       this.db,
-      `SELECT d.*,v.number,substr(v.body,1,95) preview,
+      `SELECT d.*,v.number,(SELECT label FROM local_reviews WHERE version_id=v.id) label,substr(v.body,1,95) preview,
       (SELECT group_concat(t.name,'，' ORDER BY dt.rowid) FROM tags t JOIN document_tags dt ON t.id=dt.tag_id WHERE dt.document_id=d.id) tags,
       (SELECT status FROM analysis_jobs WHERE version_id=v.id AND purpose='style' AND revision=v.style_rev) style,
       (SELECT status FROM analysis_jobs WHERE version_id=v.id AND purpose='material' AND revision=v.material_rev) material
@@ -248,6 +248,9 @@ export class Documents {
     return {
       doc,
       version,
+      review: db
+        .prepare('SELECT label,human,tokens,model,scores FROM local_reviews WHERE version_id=?')
+        .get(version.id),
       segments: db
         .prepare('SELECT * FROM document_segments WHERE version_id=? ORDER BY start,kind')
         .all(version.id),
@@ -258,7 +261,7 @@ export class Documents {
         .all(id, version.id),
       versions: db
         .prepare(
-          'SELECT id,number,parent_id,restored_from,created_at,origin FROM document_versions WHERE document_id=? ORDER BY number DESC',
+          'SELECT id,number,parent_id,restored_from,created_at,origin,(SELECT label FROM local_reviews WHERE version_id=document_versions.id) label FROM document_versions WHERE document_id=? ORDER BY number DESC',
         )
         .all(id),
       relations: db

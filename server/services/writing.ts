@@ -119,16 +119,13 @@ export class Writing {
     ensure(t.fingerprint === plan.fingerprint, '预览已失效，请重新核对来源');
     return plan;
   }
-  private archive(id: string, t: Task, body: string, condition: string, origin = 'ai') {
+  private archive(id: string, t: Task, body: string, origin = 'ai') {
     ensure(body.trim() && body.length <= 100000 && !body.includes('\0'), '稿件为空或过长');
     const output = this.docs.create(
       { body, origin, language: 'zh-CN', genre: t.card.genre, title: t.card.topic },
       'history',
     );
     this.db.prepare('UPDATE writing_runs SET output=? WHERE id=?').run(output.version, id);
-    this.db
-      .prepare('INSERT INTO baseline_samples(version_id,cohort,batch) VALUES(?,?,?)')
-      .run(output.version, condition, t.card.topic.slice(0, 120));
     return output;
   }
   manual(data: Fields) {
@@ -151,7 +148,7 @@ export class Writing {
         )
         .run(id, t.id, t.revision, condition);
       ensure(typeof data.body === 'string');
-      return this.archive(id, t, data.body, condition, condition === 'unknown' ? 'unknown' : 'ai');
+      return this.archive(id, t, data.body, condition === 'unknown' ? 'unknown' : 'ai');
     });
   }
   private saveSource(id: string, s: Source, i: number) {
@@ -234,10 +231,7 @@ export class Writing {
       return transaction(this.db, () => {
         const active = this.validate(t);
         ensure(result.content.length <= 100000, '模型输出过长');
-        const output =
-          purpose === 'draft'
-            ? this.archive(id, active.current, result.content, active.condition)
-            : null;
+        const output = purpose === 'draft' ? this.archive(id, active.current, result.content) : null;
         const summary = output
           ? '首稿已保存，待作者核对'
           : '已提取 ' +

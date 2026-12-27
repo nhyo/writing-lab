@@ -1,0 +1,158 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const { openStore, migrate } = require('../dist/db/connection');
+const { Documents } = require('../dist/services/documents');
+const { localReview } = require('../dist/services/local-review');
+const { impact, remove } = require('../dist/services/cleanup');
+const { match } = require('../dist/services/matching');
+const { DatabaseSync } = require('node:sqlite');
+
+function setup(t) {
+  const dir = fs.mkdtempSync(path.resolve('private/check-'));
+  const store = openStore(dir);
+  const docs = new Documents(store);
+  const { db } = store;
+  t.after(() => {
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const info = {
+    language: 'zh-CN',
+    genre: '技术随笔',
+    origin: 'ai',
+    title: '冬季',
+    body: '记录校园地图。核对楼层。',
+  };
+  const change = (id, fields) => docs.change(id, { revision: docs.detail(id).doc.revision, ...fields });
+  const run = (score) =>
+    localReview(docs, async () => ({ model: 'fixture', scores: [score], tokens: 11 }));
+  const sources = (purpose = 'draft') =>
+    match(docs, { genre: info.genre, topic: '校园地图' }, purpose).sources;
+  return { db, store, docs, info, change, run, sources };
+}
+test('Human 在风格和范例中生效，逐句排除、禁用和撤回均有效，不授权事实', async (t) => {
+  const { docs, info, run, sources, change } = setup(t);
+  const d = docs.import(info);
+  assert.equal(sources().length, 0);
+  await run(0.9)(d);
+  assert.equal(docs.detail(d.id).doc.origin, 'ai');
+  assert.equal(sources()[0].document, d.id);
+  assert.equal(sources('facts').length, 0);
+  assert.equal(sources('rules').length, 2);
+  change(d.id, { action: 'exclude', purpose: 'style', excluded: true, segment: sources()[0].segment });
+  assert.equal(sources('rules').length, 1);
+  change(d.id, { action: 'enable', enabled: false });
+  assert.equal(sources().length, 0);
+  change(d.id, { action: 'enable', enabled: true });
+  assert.equal(sources().length, 1);
+  await run(0.1)(d);
+  assert.equal(sources().length, 0);
+  const h = docs.create({ ...info, body: '另一份历史稿。' }, 'history');
+  await run(0.6)(h);
+  assert.equal(sources()[0].document, h.id);
+  assert.equal(sources('facts').length, 0);
+  await run(0.9)({ ...h, clear: true });
+  assert.equal(sources().length, 0);
+  const other = docs.import({ ...info, origin: 'external', body: '其他人的作品。' });
+  await run(0.9)(other);
+  assert.equal(sources().length, 0);
+});
+test('多版、恢复、原件、自检、失效预览与同名文章隔离', async (t) => {
+  const { db, store, docs, info, run, change, sources } = setup(t);
+  const d = docs.import({
+    ...info,
+    file: { name: 'test.txt', bytes: Buffer.from(info.body).toString('base64') },
+  });
+  const sibling = docs.import({ ...info, body: '另一篇同名文章。' });
+  const first = impact(docs, d.id);
+  await run(0.8)(d);
+  assert.throws(() => remove(docs, d.id, first.key), /变化/);
+  change(d.id, { action: 'edit', body: '下雪了。核对楼层。' });
+  assert.equal(sources().length, 0);
+  const second = docs.detail(d.id).version.id;
+  await run(0.8)({ version: second });
+  change(d.id, { action: 'restore', version: d.version });
+  assert.equal(sources().length, 0);
+  assert.equal(docs.detail(d.id, d.version).review.label, 'Human');
+  const last = impact(docs, d.id);
+  assert.deepEqual([last.versions, last.checks, last.files], [3, 2, 1]);
+  assert.equal(fs.readdirSync(store.originals).length, 1);
+  assert.equal(remove(docs, d.id, last.key).pending, 0);
+  assert.equal(fs.readdirSync(store.originals).length, 0);
+  assert.equal(docs.list()[0].id, sibling.id);
+  assert.equal(db.prepare('SELECT count(*) n FROM local_reviews').get().n, 0);
+  assert.equal(db.prepare('SELECT count(*) n FROM document_versions').get().n, 1);
+});
+test('自检失败不覆盖，过期异步结果不写入，窗口按词元加权', async (t) => {
+  const { docs, info, run, change } = setup(t);
+  const d = docs.import(info);
+  await localReview(docs, async () => ({ scores: [0, 1], tokens: 511, model: 'fixture' }))(d);
+  assert.equal(docs.detail(d.id).review.human, 256 / 511);
+  await assert.rejects(run(1.5)(d), /异常/);
+  let done;
+  const check = localReview(
+    docs,
+    () =>
+      new Promise((resolve) => {
+        done = resolve;
+      }),
+  );
+  const work = check(d);
+  await assert.rejects(check(d), /正在/);
+  change(d.id, { action: 'edit', body: '这是一篇修改过的文章。' });
+  done({ scores: [0], tokens: 5, model: 'fixture' });
+  await assert.rejects(work, /更新/);
+  assert.equal(docs.detail(d.id, d.version).review.label, 'Human');
+  assert.equal(docs.detail(d.id).review, undefined);
+});
+test('迁移 9 → 10 保存旧注释，清理旧接口表，随版本一并删除', () => {
+  const db = new DatabaseSync(':memory:');
+  try {
+    const folder = 'server/db/migrations';
+    for (const f of fs
+      .readdirSync(folder)
+      .filter((x) => x.endsWith('.sql'))
+      .sort()
+      .slice(0, 9))
+      db.exec(fs.readFileSync(path.join(folder, f), 'utf8'));
+    db.exec("PRAGMA user_version=9;INSERT INTO users(user_id) VALUES('test')");
+    const d = { id: 'doc', version: 'version' };
+    db.exec(`INSERT INTO documents(id,user_id,title,language,genre,metadata,area,origin,basis)
+         VALUES('doc','test','旧稿','zh-CN','随笔','{}','history','ai','user');
+      INSERT INTO document_versions(id,document_id,number,body,digest,origin,parser)
+         VALUES('version','doc',1,'合成迁移样例。','test','ai','old');
+      UPDATE documents SET current_id='version';`);
+    db.prepare("INSERT INTO baseline_samples(version_id,cohort,batch) VALUES(?,'edited','测试')").run(
+      d.version,
+    );
+    db.prepare(
+      "INSERT INTO external_checks(id,version_id,checked_on,tool_version,mode,label,language,genre,note) VALUES('1',?,'2025-01-01','v','m','Human','zh-CN','随笔','旧注释')",
+    ).run(d.version);
+    migrate(db);
+    assert.equal(
+      JSON.parse(db.prepare('SELECT data FROM archived_annotations').get().data).reports[0].note,
+      '旧注释',
+    );
+    assert.throws(() => db.prepare('SELECT * FROM external_checks'));
+    db.prepare('DELETE FROM documents WHERE id=?').run(d.id);
+    assert.equal(db.prepare('SELECT count(*) n FROM archived_annotations').get().n, 0);
+  } finally {
+    db.close();
+  }
+});
+if (process.env.LAB_MODEL_TEST === '1')
+  test('真实中文 ONNX CPU，跨窗口并保留尾段', async (t) => {
+    const { docs, info } = setup(t);
+    const d = docs.import({
+      ...info,
+      body: '下雪以后，大家都绕到图书馆门口等车。我数了数，还有六个人。'.repeat(21),
+    });
+    await localReview(docs)(d);
+    const r = docs.detail(d.id).review;
+    t.diagnostic(JSON.stringify(r));
+    assert.equal(JSON.parse(r.scores).length, 2);
+    assert.ok(r.tokens > 510 && r.human >= 0 && r.human <= 1);
+  });

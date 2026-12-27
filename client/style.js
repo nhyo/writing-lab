@@ -27,14 +27,14 @@ const StyleLab = (() => {
   }
   function draw() {
     const top = heading(
-      '按体裁查看中文原稿。每篇文章等权，点击数字可核对原句。',
+      '按体裁查看中文样本。每篇文章等权，点击数字可核对原句。',
       b('scene', '＋ 新建体裁'),
     );
     if (!view)
       return (
         top +
         empty(
-          '还没有可统计的中文原稿',
+          '还没有可统计的中文样本',
           '导入自己的中文文章，或新建体裁，先记录想保留的写作偏好。',
           button('new', '添加文章', '', 'primary'),
         )
@@ -45,11 +45,11 @@ const StyleLab = (() => {
         .map((p) => `<option value="${p.id}" ${p.id === id ? 'selected' : ''}>${esc(p.genre)}</option>`)
         .join(
           '',
-        )}</select>${tag(view.samples.length + ' 篇原稿', 'good')}<small>${view.samples.reduce((n, s) => n + s.count, 0)} 句</small></div>
+        )}</select>${tag(view.samples.length + ' 篇样本', 'good')}<small>${view.samples.reduce((n, s) => n + s.count, 0)} 句</small></div>
  <div class="row">${alternatives().length ? b('cross', '参考其他体裁') : ''}${b('snapshot', '保存快照', '', 'primary')}</div></section>
  <div class="style-tabs">${tabs.map((t) => b('tab', t, t, t === tab ? 'chosen' : '')).join('')}</div>
  ${view.omitted ? `<div class="note">当前组合未使用 ${view.omitted} 篇可用文章。 ${b('reset', '恢复全部可用文章', '', 'link')}</div>` : ''}
- ${!view.samples.length ? `<div class="note">${esc(view.profile.genre)} 还没有有效样本。${alternatives().length ? '其他体裁的写法可能有差异，可手选参考或继续使用空档案。' : '可添加同体裁中文原稿，或继续记录偏好。'}</div>` : ''}
+ ${!view.samples.length ? `<div class="note">${esc(view.profile.genre)} 还没有有效样本。${alternatives().length ? '其他体裁的写法可能有差异，可手选参考或继续使用空档案。' : '可添加同体裁中文样本，或继续记录偏好。'}</div>` : ''}
  ${[overview, rules, preferences, history][tabs.indexOf(tab)]()}`
     );
   }
@@ -125,7 +125,7 @@ const StyleLab = (() => {
   }
   function history() {
     return `<section class="card"><h2>参与统计的文章</h2><p>预览移除对各项指标和归纳的影响，不修改原文和权限。</p>
- ${view.samples.map((s) => `<div class="spread decision"><div>${openDoc(s.id, s.title)}　<small>${s.count} 句</small></div>${b('without', '预览移除', s.id, 'compact')}</div>`).join('')}</section>
+ ${view.samples.map((s) => `<div class="spread decision"><div>${openDoc(s.id, s.title)} ${sourceBadge(state.documents.find((d) => d.id === s.id))}　<small>${s.count} 句</small></div>${b('without', '预览移除', s.id, 'compact')}</div>`).join('')}</section>
  <section class="card"><h2>历史快照</h2><p>快照记录来源组合与版本。查看时按当前权限复算，已删除或范围变化的来源会跳过。</p>
  ${view.snapshots.map((s, i) => `<div class="spread decision"><div>第 ${view.snapshots.length - i} 份 · ${stamp(s.created)}　${s.size} 篇</div>${b('compare', '对比与回退', s.id, 'compact')}</div>`).join('') || '<p>尚未保存快照。</p>'}</section>`;
   }
