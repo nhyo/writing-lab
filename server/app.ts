@@ -11,6 +11,7 @@ import { cleanFiles, pending, impact, remove } from './services/cleanup';
 import { review } from './services/review';
 import type { Provider } from './services/provider';
 import { Identities, type Workspace } from './identities';
+import { compareVersions } from './services/changes';
 import { revisionView, reviseDraft } from './services/revisions';
 
 export function buildApp(folder?: string, provider?: Provider, detector?: Detector) {
@@ -92,6 +93,9 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
     });
   }
   const id = (req: FastifyRequest) => string(fields(req.params).id);
+  route('POST', '/api/revisions/:id/diff', ({ docs }, req) =>
+    compareVersions(docs, id(req), fields(req.body)),
+  );
   route('POST', '/api/style/view', ({ db }, req) => styleView(db, fields(req.body)));
   route('POST', '/api/style/change', ({ db }, req) => styleChange(db, fields(req.body)));
   route('POST', '/api/local-review', ({ selfCheck }, req) => selfCheck(fields(req.body)));

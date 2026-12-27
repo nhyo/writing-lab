@@ -131,7 +131,7 @@ test('外检按版本核对，拒绝过期、跨文章、缺失及无效平台�
 test('升级第 10 版文库撤下仅由本机 Human 纳入的样本，保留原稿与自检', async (t) => {
   const { db, docs, run, info, sources } = setup(t);
   db.exec(
-    'DROP TABLE model_settings; DROP TABLE version_reports; DROP VIEW style_candidates; PRAGMA user_version=10',
+    'DROP TABLE locked_ranges; DROP TABLE model_settings; DROP TABLE version_reports; DROP VIEW style_candidates; PRAGMA user_version=10',
   );
   const sql = fs.readFileSync('server/db/migrations/010-local-reviews.sql', 'utf8');
   db.exec(sql.slice(sql.indexOf('CREATE VIEW style_candidates')));

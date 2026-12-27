@@ -1,6 +1,68 @@
 * {
   box-sizing: border-box;
 }
+dialog:has(#rev-work) {
+  width: min(900px, 96vw);
+}
+#rev-work {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#rev-work :is(select, label, textarea, .spread, .row) {
+  min-width: 0;
+  max-width: 100%;
+}
+#rev-work label {
+  margin: 0;
+}
+#rev-text {
+  font-size: 17px;
+  line-height: 1.9;
+  padding: 18px;
+  min-height: 240px;
+  max-height: 48vh;
+  resize: vertical;
+}
+#rev-text[readonly] {
+  background: #fafbf8;
+}
+#rev-diff,
+.rev-lock {
+  background: #f4f7f5;
+  padding: 14px;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.rev-lock {
+  margin-top: 6px;
+  border-left: 3px solid #43867a;
+}
+.rev-lock span {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+}
+#rev-delta .prose {
+  max-height: 38vh;
+  overflow: auto;
+}
+#rev-delta ins {
+  background: #c9f3dd;
+  text-decoration: none;
+}
+#rev-delta del {
+  background: #fbe1de;
+}
+#rev-delta .moved {
+  background: #d5e9ff;
+}
+#rev-work :empty:is(#rev-notes, #rev-tools) {
+  display: none;
+}
+#rev-work button[hidden] {
+  display: none;
+}
 :root {
   --ink: #1d322f;
   --muted: #64746f;

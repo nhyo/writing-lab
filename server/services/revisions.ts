@@ -1,6 +1,8 @@
 import { transaction } from '../db/connection';
 import { choice, ensure, getDoc, getVersion, one, rows, string, type Fields } from './common';
 import type { Documents } from './documents';
+import { assemble, locksFor, setLock, slotsFor } from './locks';
+import { fromTextarea } from './changes';
 
 export function historyDoc(docs: Documents, id: string) {
   const doc = getDoc(docs.db, id);
@@ -31,16 +33,30 @@ export function revisionView(docs: Documents, id: string, version?: string) {
     'SELECT r.id,r.task_id,r.output FROM writing_runs r JOIN document_versions v ON r.output=v.id WHERE v.document_id=?',
     id,
   );
-  return { doc, version: v, versions, run };
+  return { doc, version: v, versions, run, locks: locksFor(docs, v) };
 }
 
 export function reviseDraft(docs: Documents, id: string, data: Fields) {
   return transaction(docs.db, () => {
     const { doc, base } = currentDraft(docs, id, data);
-    const action = choice(data.action, ['edit', 'restore'] as const);
+    const action = choice(data.action, ['edit', 'restore', 'lock', 'unlock', 'slots', 'patch'] as const);
+    if (action === 'lock' || action === 'unlock') return setLock(docs, base, data);
+    if (action === 'slots') return { slots: slotsFor(docs, base, data) };
+    const patch = action === 'patch' ? assemble(docs, base, data) : null;
     const prior = action === 'restore' ? getVersion(docs.db, string(data.version)) : null;
     if (prior) ensure(prior.document_id === id && prior.id !== base.id, '请选择本篇的其他版本');
-    const body = prior?.body ?? data.body;
+    const locks = patch?.locks ?? locksFor(docs, base);
+    let body = prior?.body ?? patch?.body ?? data.body;
+    if (!patch && locks.length)
+      ensure(
+        prior &&
+          locks.every((l) => prior.body.slice(l.start, l.end) === base.body.slice(l.start, l.end)),
+        '请先解锁，或使用选区修改',
+      );
+    if (action === 'edit' && data.textarea && typeof body === 'string') {
+      ensure(body.length <= 100000);
+      body = fromTextarea(base.body, body);
+    }
     ensure(
       typeof body === 'string' &&
         body.trim() &&
@@ -51,6 +67,8 @@ export function reviseDraft(docs: Documents, id: string, data: Fields) {
     );
     ensure(prior || body !== base.body, '正文没有变化');
     const version = docs.append(id, body, doc.origin, null, prior?.id ?? null);
+    for (const l of locks)
+      docs.db.prepare('INSERT INTO locked_ranges VALUES(?,?,?)').run(version, l.start, l.end);
     docs.db
       .prepare('UPDATE documents SET revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=?')
       .run(id);

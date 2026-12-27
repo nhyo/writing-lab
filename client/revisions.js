@@ -6,6 +6,7 @@ const Revisions = (() => {
       doc,
       version: v,
       versions,
+      locks,
       run: source,
     } = await api(path + (version ? '?version=' + version : ''));
     const current = doc.current_id === v.id;
@@ -43,15 +44,111 @@ const Revisions = (() => {
     view.innerHTML = '<textarea id="rev-text" rows="12" aria-label="修订正文"></textarea>';
     const field = $('rev-text');
     field.value = v.body;
-    field.readOnly = !current;
+    field.readOnly = !current || locks.length > 0;
+    const tools = $('rev-tools');
+    if (versions.length > 1) {
+      tools.innerHTML = '<button type="button" id="rev-compare">比较版本</button>';
+      $('rev-compare').onclick = () => {
+        const target = $('rev-diff');
+        if (target) {
+          target.remove();
+          return;
+        }
+        const prev = versions.find((x) => x.id !== v.id);
+        view.insertAdjacentHTML(
+          'beforebegin',
+          `<div id="rev-diff"><div class="grid">${select('from', '从', options, v.parent_id || v.id)}${select('to', '到', options, v.parent_id ? v.id : prev.id)}</div><div id="rev-delta"></div></div>`,
+        );
+        const compare = () =>
+          run(async () => {
+            const [from, to] = [...$('rev-diff').querySelectorAll('select')].map((el) => el.value);
+            if (from === to) {
+              $('rev-delta').textContent = '请选择两个不同版本';
+              return;
+            }
+            const { coarse, pieces } = await api(path + '/diff', { from, to });
+            if (!$('rev-delta')) return;
+            $('rev-delta').innerHTML =
+              `<small>删除有划线 · 绿色为新增 · 蓝色为可能移动${coarse ? ' · 长文按段展示' : ''}</small><div class="prose">${pieces
+                .map((p) => {
+                  const el = { same: 'span', add: 'ins', remove: 'del' }[p.kind];
+                  return `<${el} class="${p.move ? 'moved' : ''}">${esc(p.text)}</${el}>`;
+                })
+                .join('')}</div>`;
+          });
+        $('rev-diff').onchange = compare;
+        compare();
+      };
+    }
     const note = $('rev-status');
     note.textContent = current
       ? '保存会增加版本，外检结果按版登记。'
       : '恢复将追加一版，已有记录会保留。';
-    field.oninput = () => {
+    const submit = $('rev-submit');
+    const zone = document.createElement('div');
+    view.after(zone);
+    let fragment;
+    const changed = () => {
       dirty = true;
       note.textContent = '尚未保存';
     };
+    field.oninput = changed;
+    if (current) {
+      submit.hidden = !!locks.length;
+      const rawIndex = (offset) => {
+        let n = 0;
+        for (let i = 0; i < offset; i++) {
+          if (v.body.slice(n, n + 2) === '\r\n') n++;
+          n++;
+        }
+        return n;
+      };
+      function selection() {
+        if (dirty) throw Error('请先保存当前修改');
+        return { start: rawIndex(field.selectionStart), end: rawIndex(field.selectionEnd) };
+      }
+      view.insertAdjacentHTML(
+        'beforebegin',
+        `<div class="row rev-bar"><button id="rev-lock">锁定选区</button><button id="rev-part">修改选区</button><small>${locks.length ? '已锁 ' + locks.length + ' 处 · 请选择文字局部修改' : '拖选文字可局部修改或锁定'}</small></div>`,
+      );
+      const toggle = (data) =>
+        run(async () => {
+          if (dirty) throw Error('请先保存当前修改');
+          await api(path, { ...stamp, ...data });
+          await open(id);
+        });
+      $('rev-lock').onclick = () =>
+        run(async () => {
+          await api(path, { ...stamp, action: 'lock', ...selection() });
+          await open(id);
+        });
+      locks.forEach((l, i) => {
+        const row = document.createElement('div');
+        row.className = 'spread rev-lock';
+        row.innerHTML = `<span>已锁 ${i + 1}　${esc(v.body.slice(l.start, l.end))}</span><button class="link">解锁</button>`;
+        row.querySelector('button').onclick = () => toggle({ action: 'unlock', ...l });
+        view.append(row);
+      });
+      $('rev-part').onclick = () =>
+        run(async () => {
+          const selected = selection();
+          const { slots } = await api(path, { ...stamp, ...selected, action: 'slots' });
+          fragment = selected;
+          field.readOnly = true;
+          submit.hidden = false;
+          zone.innerHTML =
+            slots.map((s) => `<label>可改片段 ${s.id}<textarea rows="3"></textarea></label>`).join('') +
+            '<button id="rev-back">退出选区</button>';
+          zone.querySelectorAll('textarea').forEach((el, i) => {
+            el.value = slots[i].text;
+            el.oninput = changed;
+          });
+          $('rev-back').onclick = () => {
+            if (discard()) run(() => open(id));
+          };
+          zone.querySelector('textarea').focus();
+        });
+    }
     async function reload(result) {
       dirty = false;
       await refresh();
@@ -64,7 +161,16 @@ const Revisions = (() => {
         await reload(
           await api(path, {
             ...stamp,
-            ...(current ? { action: 'edit', body: field.value } : { action: 'restore', version: v.id }),
+            ...(fragment
+              ? {
+                  action: 'patch',
+                  ...fragment,
+                  values: [...zone.querySelectorAll('textarea')].map((el) => el.value),
+                  textarea: true,
+                }
+              : current
+                ? { action: 'edit', body: field.value, textarea: true }
+                : { action: 'restore', version: v.id }),
           }),
         );
       });

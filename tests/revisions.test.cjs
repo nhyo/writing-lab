@@ -77,3 +77,57 @@ test('R01 历史稿追加、过期写入、恢复、跨文章隔离和重启', (
     reopened.db.close();
   }
 });
+const { changes, fromTextarea } = require('../dist/services/changes');
+test('R02 差异可逆、移动歧义、长文降级和 CRLF', () => {
+  for (const [a, b] of [
+    [original, original.replace('👩🏽‍💻', '👨‍💻')],
+    ['甲\n乙\n丙\n', '乙\n甲\n丙\n'],
+    ['甲\n乙\n甲\n', '乙\n甲\n甲\n'],
+    ['长'.repeat(16000), '短'.repeat(16000)],
+  ]) {
+    const { pieces, coarse } = changes(a, b);
+    assert.equal(
+      pieces
+        .filter((x) => x.kind !== 'add')
+        .map((x) => x.text)
+        .join(''),
+      a,
+    );
+    assert.equal(
+      pieces
+        .filter((x) => x.kind !== 'remove')
+        .map((x) => x.text)
+        .join(''),
+      b,
+    );
+    if (a === original) assert.equal(pieces.find((x) => x.kind === 'remove').text, '👩🏽‍💻');
+    if (a === '甲\n乙\n丙\n') assert.ok(pieces.some((x) => x.move));
+    if (a === '甲\n乙\n甲\n') assert.ok(!pieces.some((x) => x.text === '甲\n' && x.move));
+    if (a.length > 1000) assert.equal(coarse, true);
+  }
+  assert.equal(
+    fromTextarea(original, original.replaceAll('\r', '').replace('三', '四')),
+    original.replace('三', '四'),
+  );
+});
+test('R03 保护锁句、移动锁、选区外原文与并发冲突', (t) => {
+  const { save, stamp, docs, view, id, version } = setup(t);
+  const stale = stamp();
+  assert.throws(() => save({ action: 'lock', start: 0, end: original.length - 2 }));
+  assert.throws(() => save({ action: 'lock', start: 0, end: original.indexOf('\n') }));
+  const lock = { start: 1, end: 8 };
+  save({ action: 'lock', ...lock });
+  assert.throws(() => reviseDraft(docs, id, { ...stale, action: 'edit', body: '非法覆盖' }));
+  assert.throws(() => save({ action: 'edit', body: '非法覆盖' }));
+  assert.throws(() => save({ action: 'slots', ...lock }));
+  const range = { start: 0, end: original.indexOf('问题') };
+  const { slots } = save({ action: 'slots', ...range });
+  assert.equal(slots.length, 2);
+  save({ action: 'patch', ...range, values: ['我们', '。'] });
+  assert.equal(view().version.body, '我们' + original.slice(1, 8) + '。' + original.slice(range.end));
+  assert.deepEqual({ ...view().locks[0] }, { start: 2, end: 9 });
+  assert.throws(() => save({ action: 'restore', version }));
+  save({ action: 'unlock', start: 2, end: 9 });
+  save({ action: 'restore', version });
+  assert.equal(view().version.body, original);
+});
