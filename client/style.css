@@ -94,6 +94,41 @@ dialog:has(#create-identity, #delete-user) {
     padding: 6px 10px;
   }
 }
+dialog:has(#model-form) {
+  width: min(570px, 95vw);
+}
+.settings-entry {
+  width: 100%;
+  text-align: left;
+  margin-bottom: 10px;
+  color: var(--green);
+}
+.settings-entry::after {
+  content: '';
+  float: right;
+  width: 7px;
+  height: 7px;
+  margin-top: 7px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(45deg);
+}
+#model-form .grid {
+  margin-top: 12px;
+}
+#model-form .grid > * {
+  min-width: 0;
+}
+#model-form .key-options {
+  margin-top: 8px;
+}
+#model-form #model-status {
+  margin: 14px 0 0;
+  font-size: 13px;
+}
+#model-form #key-help {
+  display: block;
+}
 .identity-danger {
   border-top: 1px solid var(--line);
   margin-top: 16px;

@@ -56,6 +56,7 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
   app.post('/api/session/cleanup', async () => identities.retryCleanup());
   for (const [url, path, type] of [
     ['/', 'client/index.html', 'text/html'],
+    ['/settings.js', 'client/settings.js', 'text/javascript'],
     ['/style.js', 'client/style.js', 'text/javascript'],
     ['/review.js', 'client/review.js', 'text/javascript'],
     ['/writing.js', 'client/writing.js', 'text/javascript'],
@@ -92,6 +93,9 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
   route('POST', '/api/style/view', ({ db }, req) => styleView(db, fields(req.body)));
   route('POST', '/api/style/change', ({ db }, req) => styleChange(db, fields(req.body)));
   route('POST', '/api/local-review', ({ selfCheck }, req) => selfCheck(fields(req.body)));
+  route('GET', '/api/model-settings', ({ settings }) => settings.view());
+  route('POST', '/api/model-settings', ({ settings }, req) => settings.save(fields(req.body)));
+  route('POST', '/api/model-settings/test', ({ settings }, req) => settings.test(fields(req.body)));
   route('GET', '/api/writing', ({ writing }) => writing.list());
   route('GET', '/api/writing/:id/review', ({ docs }, req) => review(docs, id(req)));
   route('GET', '/api/writing/:id/history', ({ writing }, req) => writing.history(id(req)));

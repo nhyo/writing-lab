@@ -9,22 +9,25 @@ import { Documents } from './services/documents';
 import { Writing } from './services/writing';
 import { Materials } from './services/materials';
 import { localReview, type Detector } from './services/local-review';
+import { ModelSettings } from './services/model-settings';
 import type { Provider } from './services/provider';
 import { upgradeStatistics } from './services/analysis';
 import { cleanFiles } from './services/cleanup';
 
 type Identity = { id: string; name: string };
 
-function workspace(store: Store, provider?: Provider, detector?: Detector) {
+function workspace(store: Store, primary: boolean, provider?: Provider, detector?: Detector) {
   const docs = new Documents(store);
   try {
     upgradeStatistics(store.db);
     cleanFiles(docs);
+    const settings = new ModelSettings(store, primary);
     return {
+      settings,
       db: store.db,
       active: 0,
       docs,
-      writing: new Writing(docs, provider),
+      writing: new Writing(docs, provider ?? settings),
       materials: new Materials(docs),
       selfCheck: localReview(docs, detector),
     };
@@ -70,7 +73,7 @@ export class Identities {
       });
       this.retryCleanup();
       if (this.index.prepare("SELECT 1 FROM identities WHERE id='default'").get())
-        this.spaces.set('default', workspace(openStore(folder), provider, detector));
+        this.spaces.set('default', workspace(openStore(folder), true, provider, detector));
     } catch (error) {
       this.index.close();
       throw error;
@@ -169,7 +172,7 @@ export class Identities {
     }
     if (!this.spaces.has(id)) {
       const store = openStore(identityFolder(this.folder, id));
-      this.spaces.set(id, workspace(store, this.provider, this.detector));
+      this.spaces.set(id, workspace(store, false, this.provider, this.detector));
     }
     this.sessions.delete(previous);
     // The browser discards its old page on switch. The new page gets a fresh token.

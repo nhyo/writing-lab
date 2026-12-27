@@ -54,7 +54,7 @@ const Writer = (() => {
   function dashboard() {
     const headingBlock = heading(
       '把提纲、个人写法与核实过的事实整理成中文初稿。',
-      b('new', '＋ 新建任务', '', 'primary'),
+      button('model-settings', '模型设置') + b('new', '＋ 新建任务', '', 'primary'),
     );
     if (!task)
       return (
@@ -194,7 +194,7 @@ const Writer = (() => {
   function manual() {
     panel(
       '导入历史稿',
-      `<form id="manual-form"><p>${esc(task.card.topic)} · 默认仅存写作历史，打开历史稿可登记外检结果或在本机自检。</p>
+      `<form id="manual-form"><p>${esc(task.card.topic)} · 默认仅存写作历史，可登记外检结果或在本机自检。</p>
  ${select('condition', '实验条件', { unknown: '来源待核实', plain: '普通生成', example: '仅范文', profile: '仅档案', combined: '范文加档案', edited: '生成后人工修订' }, 'unknown')}
  ${area('body', '完整正文', '', 10)}<button class="primary">保存历史稿</button></form>`,
     );
@@ -216,6 +216,7 @@ const Writer = (() => {
     panel(
       '核对发送内容',
       `<div class="spread"><h3>${esc(p.provider)} · ${esc(p.request.model)}</h3>${tag(modes[p.purpose] + (purpose === 'draft' ? ' · ' + conditions[p.condition] : ''), 'good')}</div>
+ ${p.baseUrl ? `<p>服务地址　${esc(p.baseUrl)}</p>` : ''}
  <p>输入 ${p.size} 字符 · 输出上限 ${p.request.max_tokens} token · ${p.sources.length} 项来源</p>
  <div class="note">本次仅发送下方请求。含有 ${p.sources.filter((s) => s.kind === 'example' || s.kind === 'sentence').length} 条原句。请核对事实和私人信息。一次调用可能产生费用，取消后已发送数据无法收回。</div>
  <div class="request-preview">${p.sources.map((s, i) => `<p>S${i + 1} · ${kinds[s.kind]} · ${esc(s.title)} · ${esc(s.reason)}</p>`).join('')}

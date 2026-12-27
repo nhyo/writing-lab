@@ -47,7 +47,7 @@ export function prepare(docs: Documents, provider: Provider, s: Selection) {
     : sources.map((v, i) => ({ slot: 'S' + (i + 1), text: v.text }));
   const request: RequestBody = {
     model: provider.model,
-    thinking: { type: 'disabled' },
+    ...(provider.thinking === 'default' ? {} : { thinking: { type: provider.thinking ?? 'disabled' } }),
     stream: false,
     max_tokens: draft ? Math.min(8192, Math.max(1024, card.length * 2 + 256)) : 4096,
     messages: [
@@ -63,6 +63,7 @@ export function prepare(docs: Documents, provider: Provider, s: Selection) {
       draft ? [s.task, current.revision] : null,
       s.purpose,
       provider.name,
+      provider.baseUrl,
       request,
       sources,
     ]),
@@ -72,7 +73,9 @@ export function prepare(docs: Documents, provider: Provider, s: Selection) {
       s.task,
       current.revision,
       provider.name,
+      provider.baseUrl,
       provider.model,
+      request.thinking,
       request.max_tokens,
       requirements,
       examples,

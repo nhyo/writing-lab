@@ -469,6 +469,9 @@ document.addEventListener('click', (e) => {
         showIdentities(picker);
         break;
       }
+      case 'model-settings':
+        if (discard()) await modelSettings();
+        break;
       case 'delete-identity':
         if (discard()) await confirmIdentityDeletion();
         break;
@@ -615,7 +618,7 @@ async function confirmIdentityDeletion() {
       <span>个人素材 <strong>${info.materials}</strong></span><span>写作任务 <strong>${info.tasks}</strong></span>
       <span>旧实验 <strong>${info.experiments}</strong></span>
     </div>
-    <p>风格档案、偏好、检测记录和写作历史也将一并删除。其他用户、共享模型、文库外的原文件和备份会保留。</p>
+    <p>个人模型设置与密钥、风格档案、偏好、检测记录和写作历史也将一并删除。其他用户、共享模型、文库外的原文件和备份会保留。</p>
     <form id="delete-user" autocomplete="off">
       <label>输入昵称「${esc(info.name)}」确认删除<input name="confirmation" required maxlength="24" spellcheck="false" autocomplete="off"></label>
       <div class="actions">${button('identity-back', '取消')}<button class="delete-user-confirm" disabled>永久删除用户</button></div>
@@ -649,6 +652,7 @@ function showIdentities({ identities, current, pending }) {
     )
     .join('');
   const content = `${pending ? `<div class="note">还有 ${pending} 位已删除用户的文件待清理。请关闭占用文件的程序。 ${button('retry-identity', '重试清理', '', 'compact')}</div>` : ''}
+    ${current ? button('model-settings', '模型设置', '', 'settings-entry') : ''}
     <p>${identities.length ? '不同身份使用独立文库。切换只影响当前标签页。' : '目前没有本机用户，请创建一个新身份。'}</p>
     <div class="identity-list">${choices}</div>
     <form id="create-identity" autocomplete="off">

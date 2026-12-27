@@ -19,7 +19,7 @@ type Run = {
   usage: string | null;
   card: string;
 };
-type Ticket = { selection: Selection; expires: number; fingerprint: string };
+type Ticket = { revision?: number; selection: Selection; expires: number; fingerprint: string };
 export class Writing {
   private tickets = new Map<string, Ticket>();
   private pending = new Map<string, AbortController>();
@@ -42,8 +42,8 @@ export class Writing {
     this.tickets.clear();
   }
   list() {
-    const { name, model, configured } = this.provider;
-    return { tasks: tasks(this.db), provider: { name, model, configured }, maxInput };
+    const { name, model, configured, baseUrl, thinking } = this.provider;
+    return { tasks: tasks(this.db), provider: { name, model, configured, baseUrl, thinking }, maxInput };
   }
   save(data: Fields) {
     return saveTask(this.db, data);
@@ -94,6 +94,7 @@ export class Writing {
     while (this.tickets.size >= 50) this.tickets.delete(this.tickets.keys().next().value!);
     const ticket = randomUUID();
     this.tickets.set(ticket, {
+      revision: this.provider.revision,
       selection,
       expires: now + 10 * 60 * 1000,
       fingerprint: plan.fingerprint,
@@ -101,6 +102,7 @@ export class Writing {
     return {
       ticket,
       provider: this.provider.name,
+      baseUrl: this.provider.baseUrl,
       configured: this.provider.configured,
       purpose: selection.purpose,
       request: plan.request,
@@ -115,6 +117,7 @@ export class Writing {
     return { ok: true };
   }
   private validate(t: Ticket) {
+    ensure(t.revision === this.provider.revision, '模型设置已变化，请重新预览');
     const plan = prepare(this.docs, this.provider, t.selection);
     ensure(t.fingerprint === plan.fingerprint, '预览已失效，请重新核对来源');
     return plan;
@@ -192,7 +195,8 @@ export class Writing {
         inputCharacters: p.size,
         sourceCount: p.sources.length,
         comparison: p.comparison,
-        thinking: 'disabled',
+        thinking: p.request.thinking?.type ?? 'default',
+        baseUrl: this.provider.baseUrl,
         promptVersion: 1,
       };
       this.db
@@ -219,7 +223,7 @@ export class Writing {
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(this.timeout)]);
     try {
       const result: Result = await Promise.race([
-        this.provider.complete(plan.request, signal),
+        this.provider.complete(plan.request, signal, () => this.validate(t)),
         new Promise<never>((_, reject) =>
           signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
         ),
