@@ -53,19 +53,90 @@ nav,
   color: var(--ink);
   white-space: nowrap;
 }
-.local {
+nav[hidden],
+button[hidden] {
+  display: none;
+}
+button.local {
+  display: flex;
+  gap: 8px;
+  align-items: center;
   margin-left: auto;
+  border-radius: 30px;
   color: var(--green);
+  max-width: min(185px, 42%);
+  padding: 5px 11px 5px 6px;
+  font-size: 13px;
 }
-.local:before {
-  content: '';
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  background: #3ea180;
+#alias {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.avatar {
+  display: grid;
+  flex: 0 0 28px;
+  height: 28px;
+  place-items: center;
   border-radius: 50%;
-  margin-right: 7px;
+  color: var(--green);
+  font-weight: 600;
+  background: var(--faint);
 }
+dialog:has(#create-identity) {
+  width: min(500px, 95vw);
+}
+@media (max-width: 370px) {
+  .local .avatar {
+    display: none;
+  }
+  button.local {
+    padding: 6px 10px;
+  }
+}
+.identity-picker {
+  max-width: 500px;
+  margin: 3vh auto;
+}
+.identity-list {
+  display: grid;
+  gap: 8px;
+  max-height: 40vh;
+  overflow: auto;
+  margin: 18px 0;
+}
+.identity-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding: 12px;
+}
+.identity-option small {
+  white-space: nowrap;
+  margin-left: auto;
+}
+.identity-option:disabled {
+  background: #f2f8f4;
+  color: var(--green);
+  opacity: 1;
+  cursor: default;
+}
+#create-identity {
+  border-top: 1px solid var(--line);
+  padding: 6px 0 14px;
+}
+#create-identity label {
+  margin-bottom: 5px;
+}
+#create-identity input {
+  flex: 1;
+  min-width: 0;
+}
+#create-identity button {
+  white-space: nowrap;
+}
+
 button,
 input,
 textarea,

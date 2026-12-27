@@ -34,7 +34,11 @@ export function migrate(db: DatabaseSync, folder = join(root, 'server/db/migrati
   });
 }
 
-export function openStore(folder = process.env.WRITING_LAB_DATA || join(root, 'private/data')) {
+export function dataFolder() {
+  return process.env.WRITING_LAB_DATA || join(root, 'private/data');
+}
+
+export function openStore(folder = dataFolder()) {
   const dir = resolve(folder);
   const originals = join(dir, 'originals');
   mkdirSync(originals, { recursive: true });

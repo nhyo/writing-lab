@@ -36,6 +36,7 @@ const select = (name, label, options, selected) =>
     )
     .join('')}</select></label>`;
 const modal = $('modal');
+const sessionKey = 'writing-lab.identity';
 let state,
   token,
   page = 'library',
@@ -62,7 +63,10 @@ function message(text) {
 async function api(path, body, method = body ? 'POST' : 'GET') {
   const res = await fetch('/api/' + path, {
     method,
-    headers: body ? { 'Content-Type': 'application/json', 'X-Lab-Token': token } : {},
+    headers: {
+      ...(body ? { 'Content-Type': 'application/json' } : {}),
+      ...(token ? { 'X-Lab-Token': token } : {}),
+    },
     body: body ? JSON.stringify(body) : undefined,
   });
   const data = await res.json();
@@ -296,7 +300,7 @@ function exclusion(purpose, segment = '') {
     off ? 'warn' : '',
   );
 }
-async function open(id, version = '', focus = '') {
+async function openDocument(id, version = '', focus = '') {
   detail = await api('documents/' + id + (version ? '?version=' + version : ''));
   const { doc: d, version: v, segments, versions, relations, materialIds, attachments } = detail;
   const current = d.current_id === v.id,
@@ -343,7 +347,7 @@ async function change(data, focus = '') {
   const d = detail.doc;
   await api('documents/' + d.id, { ...data, revision: d.revision });
   await refresh();
-  await open(d.id, '', focus);
+  await openDocument(d.id, '', focus);
 }
 function materialEditor(segment) {
   const existing = Object.fromEntries(state.materials.map((m) => [m.id, m.title]));
@@ -459,6 +463,15 @@ document.addEventListener('click', (e) => {
     if (act.startsWith('style-')) return StyleLab.handle(act.slice(6), v);
     if (act.startsWith('write-')) return Writer.handle(act.slice(6), v);
     switch (act) {
+      case 'identities': {
+        const picker = await api('session');
+        if (!picker.current) return location.reload();
+        showIdentities(picker);
+        break;
+      }
+      case 'select-identity':
+        if (discard()) await changeIdentity({ id: v });
+        break;
       case 'close':
         if (discard()) modal.close();
         break;
@@ -472,10 +485,10 @@ document.addEventListener('click', (e) => {
         upload(true);
         break;
       case 'open':
-        await open(v);
+        await openDocument(v);
         break;
       case 'source':
-        await open(...v.split(','));
+        await openDocument(...v.split(','));
         break;
       case 'edit':
         editor(
@@ -484,7 +497,7 @@ document.addEventListener('click', (e) => {
         );
         break;
       case 'version':
-        await open(detail.doc.id, v);
+        await openDocument(detail.doc.id, v);
         break;
       case 'restore':
         await change({ action: 'restore', version: detail.version.id });
@@ -534,7 +547,7 @@ document.addEventListener('click', (e) => {
         message(act === 'inspect' ? '正在本机自检，文章不会上传…' : '正在清除…');
         await api('local-review', { version: v, clear: act === 'clear-review' });
         await refresh();
-        await open(id, v);
+        await openDocument(id, v);
         break;
       }
       case 'delete': {
@@ -562,7 +575,70 @@ document.addEventListener('click', (e) => {
     }
   });
 });
+
+function showIdentities({ identities, current }) {
+  const choices = identities
+    .map(
+      ({ id, name }) => `
+    <button type="button" class="identity-option" data-act="select-identity" data-value="${esc(id)}" ${id === current ? 'disabled' : ''}>
+      <span class="avatar" aria-hidden="true">${esc([...name][0])}</span>
+      <span>${esc(name)}</span>
+      <small>${id === current ? '当前身份' : current ? '切换' : '进入'}</small>
+    </button>`,
+    )
+    .join('');
+  const content = `<p>不同身份使用独立文库。切换只影响当前标签页。</p>
+    <div class="identity-list">${choices}</div>
+    <form id="create-identity" autocomplete="off">
+      <label for="new-alias">新建本机身份</label>
+      <div class="row"><input id="new-alias" name="alias" maxlength="24" required placeholder="输入昵称">
+        <button class="primary">创建并进入</button></div>
+    </form>
+    <small>仅模拟登录，未设置密码。能打开此页面的人都能切换身份，请使用测试昵称。</small>`;
+  if (current) panel('切换身份', content);
+  else {
+    document.querySelector('nav').hidden = true;
+    $('identity').hidden = true;
+    $('app').innerHTML =
+      `<section class="card identity-picker"><h1>选择本机身份</h1>${content}</section>`;
+  }
+  $('create-identity').onsubmit = (event) => {
+    event.preventDefault();
+    const name = $('new-alias').value;
+    run(() => changeIdentity({ name }));
+  };
+}
+
+async function changeIdentity(selection) {
+  const next = await api('session', { ...selection, openOnReload: true });
+  sessionStorage.setItem(sessionKey, next.id);
+  dirty = false;
+  // Unload the old editor, draft selections, dialogs and pending search results.
+  document.body.inert = true;
+  location.reload();
+}
+
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) location.reload();
+});
 run(async () => {
-  token = (await api('session')).token;
+  const session = await api('session');
+  token = session.token;
+  // Only the alias id survives a reload. Duplicating a tab never copies a live token.
+  const remembered = sessionStorage.getItem(sessionKey);
+  const active =
+    session.identities.find((x) => x.id === remembered) ??
+    (!remembered && session.identities.length === 1 ? session.identities[0] : null);
+  if (!active) return showIdentities(session);
+  token = (await api('session', { id: active.id })).token;
+  sessionStorage.setItem(sessionKey, active.id);
+  const control = $('identity');
+  control.hidden = false;
+  control.setAttribute('aria-label', '切换身份，当前为' + active.name);
+  control.title = '切换身份 · ' + active.name;
+  control.querySelector('.avatar').textContent = [...active.name][0];
+  $('alias').textContent = active.name;
+  document.title = active.name + ' · Writing Lab';
+  document.querySelector('nav').hidden = false;
   await refresh();
 });

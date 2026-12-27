@@ -23,12 +23,23 @@
             /></svg
           >Writing Lab</a
         >
-        <nav aria-label="文库导航">
+        <nav aria-label="文库导航" hidden>
           <button data-nav="writing">写作台</button>
           <button data-nav="library">我的文章</button><button data-nav="profiles">写作风格</button
           ><button data-nav="materials">个人素材</button><button data-nav="legacy">旧实验</button>
         </nav>
-        <small class="local">本机文库</small>
+        <button id="identity" data-act="identities" type="button" class="local" hidden>
+          <span class="avatar" aria-hidden="true"></span><span id="alias"></span>
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M4 6l4 4 4-4"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
       </div>
     </header>
     <main id="app">正在打开文库…</main>
