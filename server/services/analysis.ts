@@ -152,7 +152,7 @@ export function profiles(db: DatabaseSync) {
       db,
       `SELECT d.id,d.title,o.metrics,o.sentence_count,o.units FROM style_profile_sources s
        JOIN documents d ON d.id=s.document_id AND d.current_id=s.version_id
-       JOIN style_observations o ON o.job_id=s.job_id WHERE s.profile_id=? ORDER BY d.title`,
+       JOIN style_observations o ON o.job_id=s.job_id WHERE s.profile_id=? AND NOT EXISTS (SELECT 1 FROM style_omissions x WHERE x.profile_id=s.profile_id AND x.document_id=d.id) ORDER BY d.title`,
       p.id,
     ).map((r) => ({ ...r, metrics: JSON.parse(r.metrics) as number[] }));
     const metrics = lab.features.map(([name, unit], i) => ({

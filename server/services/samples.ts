@@ -4,6 +4,36 @@ import { getDoc, getVersion, rows, ensure } from './common';
 import { measure, type Observation, type Sample } from './statistics';
 
 export function samplesFor(db: DatabaseSync, profile: string, rebuild = false): Sample[] {
+  if (rebuild) {
+    const docs = rows<{ id: string; job: string }>(
+      db,
+      `SELECT d.id,coalesce(j.id,'') job FROM documents d
+    JOIN style_profiles p ON p.language=d.language AND p.genre=d.genre
+    JOIN document_versions v ON v.id=d.current_id LEFT JOIN analysis_jobs j ON j.version_id=v.id AND j.revision=v.style_rev AND j.purpose='style'
+    WHERE p.id=? AND p.language='zh-CN' ORDER BY d.title,d.id`,
+      profile,
+    );
+    return docs.flatMap(({ id, job }) => {
+      const doc = getDoc(db, id),
+        version = getVersion(db, doc.current_id),
+        input = eligible(db, doc, 'style');
+      const result = measure(version.body, input);
+      if (!result) return [];
+      return [
+        {
+          id,
+          version: version.id,
+          title: doc.title,
+          job,
+          metrics: result.metrics,
+          obs: result.observations.map((o, i) => ({
+            ...o,
+            text: version.body.slice(input[i].start, input[i].end),
+          })),
+        },
+      ];
+    });
+  }
   const items = rows<{ id: string; job: string; metrics: string; observations: string }>(
     db,
     `
@@ -19,12 +49,10 @@ export function samplesFor(db: DatabaseSync, profile: string, rebuild = false): 
     const doc = getDoc(db, id),
       version = getVersion(db, doc.current_id);
     const input = eligible(db, doc, 'style');
-    const result = rebuild
-      ? measure(version.body, input)
-      : {
-          metrics: JSON.parse(metrics) as number[],
-          observations: JSON.parse(observations) as Observation[],
-        };
+    const result = {
+      metrics: JSON.parse(metrics) as number[],
+      observations: JSON.parse(observations) as Observation[],
+    };
     ensure(
       result && input.length && result.observations.length === input.length,
       '样本已变化，请重新分析',

@@ -1,0 +1,115 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+import { transaction } from '../db/connection';
+import { rows, one, string, digest, ensure, type Fields } from './common';
+import { decisions, required, revise, type Profile } from './decisions';
+import { samplesFor } from './samples';
+import { describe, type Sample } from './statistics';
+import { previous, restore, saveSnapshot, snapshots } from './snapshots';
+
+const get = (db: DatabaseSync, id: string) =>
+  one<Profile>(db, "SELECT * FROM style_profiles WHERE id=? AND language='zh-CN'", id);
+function included(db: DatabaseSync, id: string, all: Sample[]) {
+  const omitted = new Set(
+    rows<{ document_id: string }>(
+      db,
+      'SELECT document_id FROM style_omissions WHERE profile_id=?',
+      id,
+    ).map((v) => v.document_id),
+  );
+  return all.filter((s) => !omitted.has(s.id));
+}
+const list = (samples: Sample[]) =>
+  samples.map(({ id, title, version, obs }) => ({ id, title, version, count: obs.length }));
+function context(db: DatabaseSync, id: string) {
+  const p = get(db, id),
+    all = samplesFor(db, id),
+    current = included(db, id, all);
+  const view = decisions(db, p, current),
+    snaps = snapshots(db, p);
+  const token = digest(
+    JSON.stringify([id, all.map((s) => s.job), current.map((s) => s.job), view, snaps]),
+  );
+  return { p, all, current, view, snaps, token };
+}
+
+export function styleView(db: DatabaseSync, data: Fields) {
+  const { p, all, current, view, snaps, token } = context(db, required(data.profile));
+  const focus = string(data.focus),
+    other = string(data.other),
+    without = string(data.without),
+    snapshot = string(data.snapshot);
+  ensure([other, without, snapshot].filter(Boolean).length <= 1);
+  const base = { profile: p, token, snapshots: snaps, omitted: all.length - current.length };
+  if (snapshot) {
+    const old = previous(db, p, all, view, snapshot);
+    return {
+      samples: list(old.samples),
+      metrics: describe(old.samples).metrics,
+      rules: old.rules,
+      lost: old.lost,
+      token,
+    };
+  }
+  if (without) {
+    ensure(
+      current.some((s) => s.id === without),
+      '来源已变化',
+    );
+    const omit = (samples: Sample[]) => samples.filter((s) => s.id !== without);
+    const subset = omit(current);
+    const fresh = omit(included(db, p.id, samplesFor(db, p.id, true)));
+    const after = decisions(db, p, subset);
+    const result = describe(subset);
+    return {
+      samples: list(subset),
+      metrics: result.metrics,
+      rules: after.rules,
+      choices: after.choices,
+      token,
+      verified:
+        JSON.stringify(subset) === JSON.stringify(fresh) &&
+        JSON.stringify(result) === JSON.stringify(describe(fresh)) &&
+        JSON.stringify(after) === JSON.stringify(decisions(db, p, fresh)),
+    };
+  }
+  if (other) {
+    ensure(other !== p.id);
+    const source = get(db, other),
+      borrowed = included(db, other, samplesFor(db, other));
+    return { source, samples: list(borrowed), ...describe(borrowed, focus) };
+  }
+  if (data.topic)
+    return {
+      choices: decisions(db, p, current, { topic: required(data.topic), advice: required(data.advice) })
+        .choices,
+    };
+  if (data.document) {
+    const s = current.find((x) => x.id === data.document);
+    ensure(s, '来源已变化');
+    return { lines: s.obs.map(({ segment, text }) => ({ segment, text })), token };
+  }
+  return { ...base, ...view, ...describe(current, focus), samples: list(current) };
+}
+
+export function styleChange(db: DatabaseSync, data: Fields) {
+  return transaction(db, () => {
+    if (data.action === 'scene') {
+      const genre = required(data.genre);
+      db.prepare("INSERT OR IGNORE INTO style_profiles VALUES(?,'zh-CN',?)").run(randomUUID(), genre);
+      return one<{ id: string }>(
+        db,
+        "SELECT id FROM style_profiles WHERE language='zh-CN' AND genre=?",
+        genre,
+      );
+    }
+    const { p, all, current, view, token } = context(db, required(data.profile));
+    ensure(token === data.token, '档案已变化，请刷新后重试');
+    if (data.action === 'snapshot') saveSnapshot(db, p, current, view);
+    else if (data.action === 'restore') restore(db, p, all, view, required(data.snapshot));
+    else if (data.action === 'reset')
+      db.prepare('DELETE FROM style_omissions WHERE profile_id=?').run(p.id);
+    else revise(db, p, current, view, data);
+    return { id: p.id };
+  });
+}

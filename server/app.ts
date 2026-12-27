@@ -4,6 +4,7 @@ import { openStore, root } from './db/connection';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { InputError, fields, string } from './services/common';
+import { styleView, styleChange } from './services/style';
 import { Documents } from './services/documents';
 import { Materials } from './services/materials';
 import { profiles, upgradeStatistics } from './services/analysis';
@@ -57,6 +58,7 @@ export function buildApp(folder?: string) {
   cleanFiles(docs);
   for (const [url, path, type] of [
     ['/', 'client/index.html', 'text/html'],
+    ['/style.js', 'client/style.js', 'text/javascript'],
     ['/app.js', 'client/app.js', 'text/javascript'],
     ['/style.css', 'client/style.css', 'text/css'],
     ['/files.js', 'web/files.js', 'text/javascript'],
@@ -64,6 +66,8 @@ export function buildApp(folder?: string) {
     app.get(url, async (_req, reply) =>
       reply.type(type + '; charset=utf-8').send(readFileSync(join(root, path))),
     );
+  app.post('/api/style/view', async (req) => styleView(store.db, fields(req.body)));
+  app.post('/api/style/change', async (req) => styleChange(store.db, fields(req.body)));
   app.get('/api/library', async () => ({
     documents: docs.list(),
     profiles: profiles(store.db),

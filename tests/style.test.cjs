@@ -70,3 +70,119 @@ test('S02–03 词表、连续片段与非连续原句，撤回后重建', (t) =
   assert.deepEqual(describe(read()), before);
   assert.equal(read().length, 2);
 });
+
+const { styleChange, styleView } = require('../dist/services/style');
+const { impact, remove } = require('../dist/services/cleanup');
+function actions(db, profile) {
+  const show = (data = {}) => styleView(db, { profile, ...data });
+  const write = (data) => styleChange(db, { profile, token: show().token, ...data });
+  return { show, write };
+}
+test('S04–05 12 篇的支持、反例、首句缺失、矛盾和版本', (t) => {
+  const { add, db, profile, read, change } = setup(t);
+  for (let i = 0; i < 12; i++) {
+    const d = add(`第${i}次尝试${i < 8 ? '？' : '。'}还有问题吗？`);
+    if (i >= 10)
+      change(d.id, {
+        action: 'exclude',
+        purpose: 'style',
+        excluded: true,
+        segment: read().find((x) => x.id === d.id).obs[0].segment,
+      });
+  }
+  const rule = profile(),
+    { show, write } = actions(db, rule);
+  const first = show();
+  assert.deepEqual(first.rules[0].counts, { support: 8, counter: 2, unknown: 2 });
+  assert.equal(first.choices.length, 0);
+  write({ action: 'status', rule, status: 'confirmed' });
+  assert.equal(show().choices[0].source, '归纳');
+  assert.throws(() => write({ action: 'status', rule, status: 'disabled', token: first.token }), /刷新/);
+  write({ action: 'create', topic: '结构', advice: '交代经过', statement: '以经历开篇' });
+  const manual = show().rules.find((x) => x.method === 'manual').rule_id;
+  const mark = (i, verdict) =>
+    write({
+      action: 'evidence',
+      rule: manual,
+      segment: read()[0].obs[i].segment,
+      verdict,
+      reason: '作者复核',
+    });
+  mark(0, 'support');
+  mark(1, 'counter');
+  const latest = () => show().rules.find((x) => x.rule_id === manual);
+  assert.equal(latest().counts.unknown, 12);
+  assert.equal(latest().reviews[0].marks.length, 2);
+  assert.throws(() => write({ action: 'status', rule: manual, status: 'confirmed' }), /支持/);
+  mark(1, 'clear');
+  assert.equal(latest().counts.support, 1);
+  write({ action: 'edit', rule: manual, statement: '换个判断', topic: '结构', advice: '先叙述' });
+  assert.equal(latest().revision, 5);
+  assert.equal(latest().counts.support, 0);
+  assert.equal(latest().status, 'candidate');
+});
+test('S06–07 优先级、跨体裁隔离、独立选择和删除唯一支持来源', (t) => {
+  const { add, db, profile, docs } = setup(t);
+  const a = add('要试试吗？');
+  const rule = profile(),
+    { show, write } = actions(db, rule);
+  write({ action: 'status', rule, status: 'confirmed' });
+  const pref = (scope, active = true) =>
+    write({ action: 'preference', topic: '开头', scope, active, advice: scope, reason: '本人决定' });
+  pref('global');
+  pref('genre');
+  assert.equal(show().choices[0].source, '体裁偏好');
+  assert.equal(show({ topic: '开头', advice: '直接进入正文' }).choices[0].source, '本次');
+  assert.equal(show().choices[0].source, '体裁偏好');
+  pref('genre', false);
+  assert.equal(show().choices[0].source, '全局偏好');
+  const scene = write({ action: 'scene', genre: '技术随笔' });
+  const target = actions(db, scene.id);
+  assert.equal(target.show().samples.length, 0);
+  assert.equal(target.show({ other: rule }).samples.length, 1);
+  assert.equal(target.show().rules[0].counts.support, 0);
+  assert.equal(target.show().choices[0].source, '全局偏好');
+  assert.throws(() => target.write({ action: 'status', rule, status: 'confirmed' }));
+  docs.import({ body: 'This is English.', language: 'en' });
+  assert.throws(() =>
+    target.show({ other: db.prepare("SELECT id FROM style_profiles WHERE language='en'").get().id }),
+  );
+  remove(docs, a.id, impact(docs, a.id).key);
+  assert.equal(show().rules[0].active, false);
+  assert.equal(show().choices[0].source, '全局偏好');
+  pref('global', false);
+  assert.equal(show().choices.length, 0);
+});
+test('S08–09 移除预览、完整重算、快照与当前授权', (t) => {
+  const { add, db, profile, docs, change } = setup(t);
+  const articles = [23, 28, 19, 15, 21].map((n) => add('甲'.repeat(n) + '。'));
+  const { show, write } = actions(db, profile());
+  const id = articles[1].id;
+  const avg = (data) => metric(show(data), '基础/平均句长').value;
+  assert.equal(avg(), 21.2);
+  write({ action: 'snapshot' });
+  const snapshot = show().snapshots[0].id;
+  const before = db.prepare('SELECT total_changes() n').get().n;
+  assert.equal(avg({ without: id }), 19.5);
+  assert.equal(show({ without: id }).verified, true);
+  assert.equal(db.prepare('SELECT total_changes() n').get().n, before);
+  change(id, { action: 'enable', enabled: false });
+  assert.equal(avg(), 19.5);
+  assert.equal(show({ snapshot }).lost, 1);
+  change(id, { action: 'enable', enabled: true });
+  assert.equal(avg(), 21.2);
+  assert.equal(show({ snapshot }).lost, 0);
+  remove(docs, id, impact(docs, id).key);
+  assert.equal(avg(), 19.5);
+  add('新写的文章。');
+  assert.equal(show({ snapshot }).lost, 1);
+  assert.equal(avg({ snapshot }), 19.5);
+  write({ action: 'restore', snapshot });
+  assert.equal(avg(), 19.5);
+  assert.equal(show().omitted, 1);
+  assert.equal(JSON.stringify(show()).includes(id), false);
+  write({ action: 'reset' });
+  assert.equal(show().samples.length, 5);
+  db.prepare("UPDATE style_observations SET metrics=json_set(metrics,'$[0]',999)").run();
+  assert.equal(show({ without: articles[0].id }).verified, false);
+});

@@ -83,7 +83,6 @@ export function remove(docs: Documents, id: string, key: string) {
       } else db.prepare('DELETE FROM materials WHERE id=?').run(m.id);
     }
     db.exec(`DELETE FROM tags WHERE id NOT IN (SELECT tag_id FROM document_tags);
-      DELETE FROM style_profiles WHERE id NOT IN (SELECT profile_id FROM style_profile_sources);
       UPDATE source_files SET status='pending',name='' WHERE NOT EXISTS (SELECT 1 FROM document_versions v WHERE v.file_id=source_files.id);`);
     docs.event(id, 'deleted');
   });
