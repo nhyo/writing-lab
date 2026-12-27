@@ -1,0 +1,186 @@
+import { eligible } from './analysis';
+import { rows, getDoc, getVersion, type Doc } from './common';
+import { decisions } from './decisions';
+import { Documents } from './documents';
+import { Materials } from './materials';
+import { context } from './style';
+import type { Card } from './tasks';
+
+export const purposes = ['draft', 'rules', 'facts'] as const;
+export type Purpose = (typeof purposes)[number];
+export interface Source {
+  key: string;
+  kind: 'example' | 'advice' | 'fact' | 'sentence';
+  title: string;
+  text: string;
+  chosen: boolean;
+  reason: string;
+  document?: string;
+  version?: string;
+  segment?: string;
+  material?: string;
+  rule?: string;
+  revision?: number;
+  preference?: string;
+  dependencies?: string[];
+}
+
+// Adjacent Han characters preserve word order without an external tokenizer.
+function terms(text: string) {
+  const out = new Set<string>();
+  for (const [word] of text
+    .normalize('NFKC')
+    .toLowerCase()
+    .matchAll(/\p{Script=Han}+|[a-z0-9]+/gu)) {
+    if (/^[a-z0-9]/.test(word)) out.add(word);
+    else {
+      const chars = [...word];
+      for (let i = 1; i < chars.length; i++) out.add(chars[i - 1] + chars[i]);
+    }
+  }
+  return out;
+}
+export function rank<T>(query: string, values: T[], body: (v: T) => string) {
+  const wanted = terms(query);
+  return values
+    .map((value) => {
+      const tokens = terms(body(value));
+      const matches = [...tokens].filter((t) => wanted.has(t));
+      const score = matches.length / Math.sqrt(Math.max(1, tokens.size * wanted.size));
+      return { value, score, matches };
+    })
+    .sort((a, b) => b.score - a.score);
+}
+
+export function match(docs: Documents, card: Card, purpose: Purpose) {
+  const { db } = docs;
+  const sources: Source[] = [],
+    warnings: string[] = [];
+  const query = [card.topic, card.outline, card.facts].join(' ');
+  const profile = db
+    .prepare("SELECT id FROM style_profiles WHERE language='zh-CN' AND genre=?")
+    .get(card.genre);
+  const ctx = profile ? context(db, String(profile.id)) : null;
+  if (purpose === 'facts') {
+    const originals = rows<Doc>(
+      db,
+      "SELECT * FROM documents WHERE area='library' AND language='zh-CN' AND origin='original' AND enabled=1 ORDER BY rowid",
+    );
+    for (const d of originals) {
+      const input = eligible(db, d, 'material');
+      if (!input.length) continue;
+      const version = getVersion(db, d.current_id);
+      for (const s of input)
+        sources.push({
+          key: s.id,
+          kind: 'sentence',
+          title: d.title,
+          document: d.id,
+          version: d.current_id,
+          segment: s.id,
+          text: version.body.slice(s.start, s.end),
+          chosen: false,
+          reason: '素材用途',
+          revision: version.material_rev,
+        });
+    }
+    return { sources, warnings };
+  }
+  const samples = ctx?.current ?? [];
+  if (!samples.length) warnings.push('没有可用的同体裁中文原稿，可继续使用任务要求或补充来源。');
+  if (purpose === 'rules') {
+    for (const s of samples)
+      for (const line of s.obs)
+        sources.push({
+          key: line.segment,
+          kind: 'sentence',
+          title: s.title,
+          document: s.id,
+          version: s.version,
+          segment: line.segment,
+          text: line.text,
+          chosen: false,
+          reason: '风格用途',
+          dependencies: [s.job],
+        });
+    return { sources, warnings };
+  }
+
+  // An empty genre still inherits explicit, global Chinese preferences.
+  const view = ctx?.view ?? decisions(db, { id: '', language: 'zh-CN', genre: card.genre }, []);
+  for (const c of view.choices) {
+    const rule = view.rules.find((r) => r.rule_id === c.id && c.source === '归纳');
+    const deps = rule?.reviews.filter((x) => x.verdict === 'support') ?? [];
+    sources.push({
+      key: 'advice/' + JSON.stringify([c.topic, c.id, c.revision]),
+      kind: 'advice',
+      title: c.topic,
+      text: c.topic + ' · ' + c.advice,
+      chosen: true,
+      reason: c.source + ' · 第 ' + c.revision + ' 版',
+      rule: rule?.rule_id,
+      revision: c.revision,
+      preference: rule ? undefined : JSON.stringify([c.id, c.topic, c.revision]),
+      dependencies: rule ? samples.map((s) => s.job) : [],
+      document: deps[0]?.id,
+      version: deps[0]?.version,
+      segment: deps[0]?.marks[0].segment,
+    });
+  }
+  const examples = samples.map((s) => ({ s, line: rank(query, s.obs, (o) => o.text)[0].value }));
+  for (const [
+    i,
+    {
+      value: { s, line },
+      matches,
+    },
+  ] of rank(query, examples, (v) => v.s.title + ' ' + v.line.text).entries()) {
+    sources.push({
+      key: line.segment,
+      kind: 'example',
+      title: s.title,
+      text: line.text,
+      chosen: i < 3,
+      reason: '同体裁 · 仅参考写法' + (matches.length ? ' · ' + matches.slice(0, 4).join('、') : ''),
+      document: s.id,
+      version: s.version,
+      segment: line.segment,
+      dependencies: [s.job],
+    });
+  }
+
+  const all = new Materials(docs).list();
+  const matches = rank(
+    query,
+    all.filter((m) => m.available),
+    (m) => m.title + ' ' + m.statement,
+  );
+  const hits = matches.filter((m) => m.score > 0);
+  const ambiguous = hits.length > 1 && hits[1].score >= hits[0].score * 0.9;
+  if (ambiguous) warnings.push('多条事实匹配程度相近，请核对项目与归属后手选，未选项将留空。');
+  if (all.some((m) => m.verification === 'conflict'))
+    warnings.push('存在标为冲突的素材，已排除。请先在个人素材中复核。');
+  for (const [i, { value: m, score, matches: tokens }] of matches.entries()) {
+    const refs = m.refs.filter((r) => r.active);
+    const ref = refs[0];
+    sources.push({
+      key: m.id,
+      kind: 'fact',
+      title: m.title,
+      material: m.id,
+      text: [m.owner, m.event_date, m.statement].filter(Boolean).join(' · '),
+      chosen: !ambiguous && i < 4 && score > 0,
+      reason: tokens.length ? '命中 ' + tokens.slice(0, 5).join('、') : '已核实，按需选择',
+      document: ref.document_id ?? undefined,
+      version: ref.version_id ?? undefined,
+      segment: ref.segment_id ?? undefined,
+      dependencies: refs.map(
+        (r) =>
+          r.id +
+          ':' +
+          (r.document_id ? getVersion(db, getDoc(db, r.document_id).current_id).material_rev : 'self'),
+      ),
+    });
+  }
+  return { sources, warnings };
+}

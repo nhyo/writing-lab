@@ -12,7 +12,11 @@ import { profiles, upgradeStatistics } from './services/analysis';
 import { experiments, importLegacy } from './services/legacy';
 import { cleanFiles, pending, impact, remove } from './services/cleanup';
 
-export function buildApp(folder?: string) {
+import { Writing } from './services/writing';
+import { review } from './services/review';
+import type { Provider } from './services/provider';
+
+export function buildApp(folder?: string, provider?: Provider) {
   const app = Fastify({ bodyLimit: 32 * 1024 * 1024, logger: false });
   const store = openStore(folder);
   const token = randomUUID();
@@ -54,6 +58,8 @@ export function buildApp(folder?: string) {
   app.get('/favicon.ico', async (_request, reply) => reply.code(204).send());
   app.get('/api/session', async () => ({ token }));
   const docs = new Documents(store);
+  const writing = new Writing(docs, provider);
+  app.addHook('preClose', async () => writing.close());
   const materials = new Materials(docs);
   upgradeStatistics(store.db);
   cleanFiles(docs);
@@ -61,6 +67,7 @@ export function buildApp(folder?: string) {
     ['/', 'client/index.html', 'text/html'],
     ['/style.js', 'client/style.js', 'text/javascript'],
     ['/baseline.js', 'client/baseline.js', 'text/javascript'],
+    ['/writing.js', 'client/writing.js', 'text/javascript'],
     ['/app.js', 'client/app.js', 'text/javascript'],
     ['/style.css', 'client/style.css', 'text/css'],
     ['/files.js', 'web/files.js', 'text/javascript'],
@@ -71,6 +78,15 @@ export function buildApp(folder?: string) {
   app.post('/api/style/view', async (req) => styleView(store.db, fields(req.body)));
   app.post('/api/style/change', async (req) => styleChange(store.db, fields(req.body)));
   app.get('/api/baseline', async () => baseline(store.db));
+  app.get('/api/writing', async () => writing.list());
+  app.get('/api/writing/:id/review', async (req) => review(docs, string(fields(req.params).id)));
+  app.get('/api/writing/:id/history', async (req) => writing.history(string(fields(req.params).id)));
+  app.post('/api/writing/tasks', async (req) => writing.save(fields(req.body)));
+  app.post('/api/writing/options', async (req) => writing.options(fields(req.body)));
+  app.post('/api/writing/preview', async (req) => writing.preview(fields(req.body)));
+  app.post('/api/writing/send', async (req) => writing.send(fields(req.body)));
+  app.post('/api/writing/cancel', async (req) => writing.cancel(string(fields(req.body).ticket)));
+  app.post('/api/writing/import', async (req) => writing.manual(fields(req.body)));
   app.post('/api/baseline', async (req) => record(store.db, fields(req.body)));
   app.get('/api/library', async () => ({
     documents: docs.list(),

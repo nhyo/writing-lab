@@ -5,6 +5,7 @@ import type { Sample } from './statistics';
 
 export type Profile = { id: string; language: string; genre: string };
 type Rule = {
+  extracted: number;
   rule_id: string;
   method: 'manual' | 'question';
   revision: number;
@@ -35,7 +36,7 @@ export function required(value: unknown) {
 export function history(db: DatabaseSync, p: Profile) {
   const versions = rows<Rule>(
     db,
-    `SELECT v.*,r.method FROM style_rules r JOIN style_rule_versions v ON v.rule_id=r.id
+    `SELECT v.*,r.method,EXISTS(SELECT 1 FROM extracted_rules e WHERE e.rule_id=r.id) extracted FROM style_rules r JOIN style_rule_versions v ON v.rule_id=r.id
  WHERE r.profile_id=? ORDER BY v.rowid DESC`,
     p.id,
   );

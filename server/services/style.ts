@@ -21,7 +21,7 @@ function included(db: DatabaseSync, id: string, all: Sample[]) {
 }
 const list = (samples: Sample[]) =>
   samples.map(({ id, title, version, obs }) => ({ id, title, version, count: obs.length }));
-function context(db: DatabaseSync, id: string) {
+export function context(db: DatabaseSync, id: string) {
   const p = get(db, id),
     all = samplesFor(db, id),
     current = included(db, id, all);

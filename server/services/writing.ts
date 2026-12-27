@@ -1,0 +1,264 @@
+import { randomUUID } from 'node:crypto';
+import { transaction } from '../db/connection';
+import { InputError, ensure, string, choice, rows, one, type Fields } from './common';
+import { required } from './decisions';
+import type { Documents } from './documents';
+import { saveTask, task, tasks, type Task } from './tasks';
+import { match, purposes, type Source } from './matching';
+import { DeepSeek, type Provider, type Result } from './provider';
+import { prepare, maxInput, type Selection } from './manifest';
+import { extract } from './extraction';
+
+type Run = {
+  id: string;
+  purpose: string;
+  revision: number;
+  state: string;
+  output: string | null;
+  settings: string;
+  usage: string | null;
+  card: string;
+};
+type Ticket = { selection: Selection; expires: number; fingerprint: string };
+export class Writing {
+  private tickets = new Map<string, Ticket>();
+  private pending = new Map<string, AbortController>();
+  constructor(
+    readonly docs: Documents,
+    private provider: Provider = new DeepSeek(),
+    private timeout = 90000,
+  ) {
+    this.db
+      .prepare(
+        "UPDATE writing_runs SET state='interrupted',summary='服务中断，未自动重试' WHERE state='running'",
+      )
+      .run();
+  }
+  get db() {
+    return this.docs.db;
+  }
+  close() {
+    for (const controller of this.pending.values()) controller.abort();
+    this.tickets.clear();
+  }
+  list() {
+    const { name, model, configured } = this.provider;
+    return { tasks: tasks(this.db), provider: { name, model, configured }, maxInput };
+  }
+  save(data: Fields) {
+    return saveTask(this.db, data);
+  }
+  options(data: Fields) {
+    const current = task(this.db, required(data.task));
+    ensure(current.revision === data.revision, '任务已变化，请刷新');
+    return match(this.docs, current.card, choice(data.purpose, purposes));
+  }
+  history(id: string) {
+    const list = rows<Run>(
+      this.db,
+      `SELECT r.*,t.card,v.document_id FROM writing_runs r JOIN writing_tasks t ON r.task_id=t.id AND r.revision=t.revision
+ LEFT JOIN document_versions v ON r.output=v.id WHERE r.task_id=? ORDER BY r.rowid DESC`,
+      id,
+    );
+    return list.map((r) => ({
+      ...r,
+      card: JSON.parse(r.card),
+      settings: JSON.parse(r.settings),
+      usage: r.usage ? JSON.parse(r.usage) : null,
+      sources: rows(
+        this.db,
+        `SELECT w.*,v.document_id FROM writing_sources w LEFT JOIN document_versions v ON w.version_id=v.id WHERE w.run_id=? ORDER BY w.rowid`,
+        r.id,
+      ),
+    }));
+  }
+  preview(data: Fields) {
+    ensure(
+      Array.isArray(data.keys) && data.keys.length <= 500 && typeof data.revision === 'number',
+      '最多选择 500 项',
+    );
+    const selection = {
+      task: required(data.task),
+      revision: data.revision,
+      purpose: choice(data.purpose, purposes),
+      keys: data.keys.map((x) => string(x, '', 1000)),
+    };
+    const plan = prepare(this.docs, this.provider, selection);
+    const now = Date.now();
+    for (const [id, t] of this.tickets) if (t.expires <= now) this.tickets.delete(id);
+    while (this.tickets.size >= 50) this.tickets.delete(this.tickets.keys().next().value!);
+    const ticket = randomUUID();
+    this.tickets.set(ticket, {
+      selection,
+      expires: now + 10 * 60 * 1000,
+      fingerprint: plan.fingerprint,
+    });
+    return {
+      ticket,
+      provider: this.provider.name,
+      configured: this.provider.configured,
+      purpose: selection.purpose,
+      request: plan.request,
+      size: plan.size,
+      condition: plan.condition,
+      sources: plan.sources,
+    };
+  }
+  cancel(id: string) {
+    this.tickets.delete(id);
+    this.pending.get(id)?.abort();
+    return { ok: true };
+  }
+  private validate(t: Ticket) {
+    const plan = prepare(this.docs, this.provider, t.selection);
+    ensure(t.fingerprint === plan.fingerprint, '预览已失效，请重新核对来源');
+    return plan;
+  }
+  private archive(id: string, t: Task, body: string, condition: string, origin = 'ai') {
+    ensure(body.trim() && body.length <= 100000 && !body.includes('\0'), '稿件为空或过长');
+    const output = this.docs.create(
+      { body, origin, language: 'zh-CN', genre: t.card.genre, title: t.card.topic },
+      'history',
+    );
+    this.db.prepare('UPDATE writing_runs SET output=? WHERE id=?').run(output.version, id);
+    this.db
+      .prepare('INSERT INTO baseline_samples(version_id,cohort,batch) VALUES(?,?,?)')
+      .run(output.version, condition, t.card.topic.slice(0, 120));
+    return output;
+  }
+  manual(data: Fields) {
+    return transaction(this.db, () => {
+      const t = task(this.db, required(data.task));
+      ensure(t.revision === data.revision, '任务已变化');
+      const id = randomUUID(),
+        condition = choice(data.condition ?? 'unknown', [
+          'unknown',
+          'plain',
+          'example',
+          'profile',
+          'combined',
+          'edited',
+        ] as const);
+      this.db
+        .prepare(
+          `INSERT INTO writing_runs(id,task_id,revision,purpose,condition,provider,model,state,settings,fingerprint,summary)
+ VALUES(?,?,?,'import',?,'手动导入','','done','{}','','外部稿件')`,
+        )
+        .run(id, t.id, t.revision, condition);
+      ensure(typeof data.body === 'string');
+      return this.archive(id, t, data.body, condition, condition === 'unknown' ? 'unknown' : 'ai');
+    });
+  }
+  private saveSource(id: string, s: Source, i: number) {
+    this.db
+      .prepare('INSERT INTO writing_sources VALUES(?,?,?,?,?,?,?,?,?)')
+      .run(
+        id,
+        'S' + (i + 1),
+        s.kind,
+        s.version ?? null,
+        s.segment ?? null,
+        s.material ?? null,
+        s.rule ?? null,
+        s.rule ? s.revision! : null,
+        s.preference ?? null,
+      );
+  }
+  async send(data: Fields) {
+    const id = required(data.ticket),
+      t = this.tickets.get(id);
+    ensure(t && t.expires > Date.now(), '预览过期或已使用，请重新预览');
+    this.tickets.delete(id);
+    ensure(data.confirm === true && data.purpose === t.selection.purpose, '本次外发未确认或用途不匹配');
+    ensure(this.provider.configured, '尚未配置模型。可继续本地写作或导入稿件');
+    const purpose = t.selection.purpose;
+    const plan = transaction(this.db, () => {
+      const p = this.validate(t);
+      if (purpose !== 'draft')
+        ensure(
+          !this.db
+            .prepare("SELECT 1 FROM writing_runs WHERE fingerprint=? AND state IN ('running','done')")
+            .get(p.fingerprint),
+          '这批原句已提交，避免重复提取',
+        );
+      const settings = {
+        max_tokens: p.request.max_tokens,
+        inputCharacters: p.size,
+        sourceCount: p.sources.length,
+        comparison: p.comparison,
+        thinking: 'disabled',
+        promptVersion: 1,
+      };
+      this.db
+        .prepare(
+          `INSERT INTO writing_runs(id,task_id,revision,purpose,condition,provider,model,state,settings,fingerprint)
+ VALUES(?,?,?,?,?,?,?,'running',?,?)`,
+        )
+        .run(
+          id,
+          p.current.id,
+          p.current.revision,
+          purpose,
+          p.condition,
+          this.provider.name,
+          this.provider.model,
+          JSON.stringify(settings),
+          p.fingerprint,
+        );
+      p.sources.forEach((s, i) => this.saveSource(id, s, i));
+      return p;
+    });
+    const controller = new AbortController();
+    this.pending.set(id, controller);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(this.timeout)]);
+    try {
+      const result: Result = await Promise.race([
+        this.provider.complete(plan.request, signal),
+        new Promise<never>((_, reject) =>
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true }),
+        ),
+      ]);
+      ensure(!signal.aborted);
+      this.db
+        .prepare('UPDATE writing_runs SET returned_model=?,usage=? WHERE id=?')
+        .run(result.model, result.usage ? JSON.stringify(result.usage) : null, id);
+      return transaction(this.db, () => {
+        const active = this.validate(t);
+        ensure(result.content.length <= 100000, '模型输出过长');
+        const output =
+          purpose === 'draft'
+            ? this.archive(id, active.current, result.content, active.condition)
+            : null;
+        const summary = output
+          ? '首稿已保存，待作者核对'
+          : '已提取 ' +
+            extract(
+              this.docs,
+              id,
+              active.current.card.genre,
+              purpose as 'rules' | 'facts',
+              active.sources,
+              result.content,
+            ) +
+            ' 条候选';
+        this.db.prepare("UPDATE writing_runs SET state='done',summary=? WHERE id=?").run(summary, id);
+        return { output, summary };
+      });
+    } catch (e) {
+      const cancelled = controller.signal.aborted;
+      const message = cancelled
+        ? '请求已取消，已发出部分可能计费'
+        : signal.aborted
+          ? '模型请求超时，未自动重试'
+          : e instanceof InputError
+            ? e.message
+            : '调用失败，未自动重试';
+      this.db
+        .prepare('UPDATE writing_runs SET state=?,summary=? WHERE id=?')
+        .run(cancelled ? 'cancelled' : 'failed', message, id);
+      throw new InputError(message);
+    } finally {
+      this.pending.delete(id);
+    }
+  }
+}

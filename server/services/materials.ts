@@ -29,9 +29,17 @@ export class Materials {
   }
   list() {
     const cache = new Map<string, Set<string>>();
-    return rows<{ id: string; verification: string }>(
+    return rows<{
+      id: string;
+      verification: string;
+      title: string;
+      statement: string;
+      owner: string;
+      event_date: string;
+      kind: string;
+    }>(
       this.db,
-      'SELECT * FROM materials ORDER BY rowid DESC',
+      'SELECT *,EXISTS(SELECT 1 FROM extracted_materials e WHERE e.material_id=materials.id) extracted FROM materials ORDER BY rowid DESC',
     ).map((m) => {
       const refs = this.refs(m.id).map((r) => {
         if (r.input_id) return { ...r, active: true };
@@ -47,67 +55,71 @@ export class Materials {
     });
   }
   save(data: Fields) {
-    return transaction(this.db, () => {
-      const db = this.db;
-      const existing = string(data.id),
-        id = existing || uuid();
-      if (existing) one(db, 'SELECT id FROM materials WHERE id=?', id);
-      const segment = string(data.segment);
-      if (!existing) {
-        const statement = string(data.statement, '', 5000);
-        ensure(statement, '请填写素材内容');
-        db.prepare(
-          'INSERT INTO materials(id,title,statement,owner,event_date,kind,verification) VALUES(?,?,?,?,?,?,?)',
-        ).run(
-          id,
-          string(data.title, statement.slice(0, 25)),
-          statement,
-          string(data.owner, '本人'),
-          string(data.date),
-          string(data.kind, '事实'),
-          'candidate',
-        );
-      }
-      if (segment) {
-        const { document_id } = one<{ document_id: string }>(
-          db,
-          `SELECT v.document_id FROM document_versions v
+    return transaction(this.db, () => this.insert(data));
+  }
+  insert(data: Fields) {
+    ensure(this.db.isTransaction);
+    const db = this.db;
+    const existing = string(data.id),
+      id = existing || uuid();
+    if (existing) one(db, 'SELECT id FROM materials WHERE id=?', id);
+    const segment = string(data.segment);
+    if (!existing) {
+      const statement = string(data.statement, '', 5000);
+      ensure(statement, '请填写素材内容');
+      db.prepare(
+        'INSERT INTO materials(id,title,statement,owner,event_date,kind,verification) VALUES(?,?,?,?,?,?,?)',
+      ).run(
+        id,
+        string(data.title, statement.slice(0, 25)),
+        statement,
+        string(data.owner, '本人'),
+        string(data.date),
+        string(data.kind, '事实'),
+        'candidate',
+      );
+    }
+    if (segment) {
+      const { document_id } = one<{ document_id: string }>(
+        db,
+        `SELECT v.document_id FROM document_versions v
           JOIN document_segments s ON s.version_id=v.id WHERE s.id=?`,
-          segment,
-        );
+        segment,
+      );
+      ensure(
+        eligible(db, getDoc(db, document_id), 'material').some((s) => s.id === segment),
+        '该句不允许提供素材',
+      );
+      db.prepare('INSERT OR IGNORE INTO material_evidence(id,material_id,segment_id) VALUES(?,?,?)').run(
+        uuid(),
+        id,
+        segment,
+      );
+    } else if (!existing) {
+      const input = uuid();
+      db.prepare('INSERT INTO user_inputs(id,statement) VALUES(?,?)').run(
+        input,
+        string(data.statement, '', 5000),
+      );
+      db.prepare('INSERT INTO material_evidence(id,material_id,input_id) VALUES(?,?,?)').run(
+        uuid(),
+        id,
+        input,
+      );
+    }
+    if (data.verification) {
+      const state = choice(data.verification, ['verified', 'candidate', 'conflict']);
+      if (state === 'verified')
         ensure(
-          eligible(db, getDoc(db, document_id), 'material').some((s) => s.id === segment),
-          '该句不允许提供素材',
+          this.list()
+            .find((m) => m.id === id)
+            ?.refs.some((r) => r.active),
+          '缺少可用证据',
         );
-        db.prepare(
-          'INSERT OR IGNORE INTO material_evidence(id,material_id,segment_id) VALUES(?,?,?)',
-        ).run(uuid(), id, segment);
-      } else if (!existing) {
-        const input = uuid();
-        db.prepare('INSERT INTO user_inputs(id,statement) VALUES(?,?)').run(
-          input,
-          string(data.statement, '', 5000),
-        );
-        db.prepare('INSERT INTO material_evidence(id,material_id,input_id) VALUES(?,?,?)').run(
-          uuid(),
-          id,
-          input,
-        );
-      }
-      if (data.verification) {
-        const state = choice(data.verification, ['verified', 'candidate', 'conflict']);
-        if (state === 'verified')
-          ensure(
-            this.list()
-              .find((m) => m.id === id)
-              ?.refs.some((r) => r.active),
-            '缺少可用证据',
-          );
-        db.prepare('UPDATE materials SET verification=? WHERE id=?').run(state, id);
-      }
-      this.docs.event(id, existing ? 'material-updated' : 'material-added');
-      return { id };
-    });
+      db.prepare('UPDATE materials SET verification=? WHERE id=?').run(state, id);
+    }
+    this.docs.event(id, existing ? 'material-updated' : 'material-added');
+    return { id };
   }
   remove(id: string) {
     return transaction(this.db, () => {

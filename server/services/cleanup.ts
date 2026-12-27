@@ -67,6 +67,11 @@ export function impact(docs: Documents, id: string) {
       'SELECT b.version_id,b.revision,c.id FROM baseline_samples b JOIN document_versions v ON b.version_id=v.id LEFT JOIN external_checks c ON c.version_id=v.id WHERE v.document_id=? ORDER BY b.version_id,c.id',
     )
     .all(id);
+  const runs = db
+    .prepare(
+      'SELECT DISTINCT run_id FROM writing_sources s JOIN document_versions v ON s.version_id=v.id WHERE v.document_id=? ORDER BY run_id',
+    )
+    .all(id);
   const key = digest(
     JSON.stringify([
       doc.revision,
@@ -78,10 +83,12 @@ export function impact(docs: Documents, id: string) {
       snapshots,
       reviews,
       checks,
+      runs,
     ]),
   );
   return {
     key,
+    runs: runs.length,
     checks: checks.filter((x) => x.id).length,
     versions: versions.length,
     snapshots: snapshots.length,
@@ -106,6 +113,8 @@ export function remove(docs: Documents, id: string, key: string) {
       `UPDATE import_items SET details='{}' WHERE version_id IN (SELECT id FROM document_versions WHERE document_id=?)`,
     ).run(id);
     db.prepare('DELETE FROM documents WHERE id=?').run(id);
+    db.exec(`DELETE FROM style_rules WHERE id IN (SELECT rule_id FROM extracted_rules)
+      AND NOT EXISTS (SELECT 1 FROM style_rule_evidence e WHERE e.rule_id=style_rules.id)`);
     for (const m of check.materials) {
       if (db.prepare('SELECT 1 FROM material_evidence WHERE material_id=?').get(m.id)) {
         db.prepare(
