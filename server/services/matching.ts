@@ -33,28 +33,46 @@ export function rhythm(samples: { metrics: number[] }[]) {
 }
 
 // Adjacent Han characters preserve word order without an external tokenizer.
-function terms(text: string) {
-  const out = new Set<string>();
+export function terms(text: string) {
+  const out: string[] = [];
   for (const [word] of text
     .normalize('NFKC')
     .toLowerCase()
     .matchAll(/\p{Script=Han}+|[a-z0-9]+/gu)) {
-    if (/^[a-z0-9]/.test(word)) out.add(word);
+    if (/^[a-z0-9]/.test(word)) out.push(word);
     else {
       const chars = [...word];
-      for (let i = 1; i < chars.length; i++) out.add(chars[i - 1] + chars[i]);
+      for (let i = 1; i < chars.length; i++) out.push(chars[i - 1] + chars[i]);
     }
   }
   return out;
 }
 export function rank<T>(query: string, values: T[], body: (v: T) => string) {
-  const wanted = terms(query);
-  return values
-    .map((value) => {
-      const tokens = terms(body(value));
-      const matches = [...tokens].filter((t) => wanted.has(t));
-      const score = matches.length / Math.sqrt(Math.max(1, tokens.size * wanted.size));
-      return { value, score, matches };
+  // BM25 with Lucene's positive IDF. Fit only on candidates the user can use.
+  const wanted = new Set(terms(query)),
+    df = new Map<string, number>();
+  const k1 = 1.2,
+    b = 0.75;
+  let total = 0;
+  const docs = values.map((value) => {
+    const tokens = terms(body(value)),
+      freq = new Map<string, number>();
+    for (const t of tokens) if (wanted.has(t)) freq.set(t, (freq.get(t) ?? 0) + 1);
+    for (const t of freq.keys()) df.set(t, (df.get(t) ?? 0) + 1);
+    total += tokens.length;
+    return { value, freq, length: tokens.length };
+  });
+  const mean = total / docs.length || 1;
+  return docs
+    .map(({ value, freq, length }) => {
+      const norm = k1 * (1 - b + (b * length) / mean);
+      let score = 0;
+      for (const [t, f] of freq) {
+        const n = df.get(t)!;
+        const idf = Math.log1p((docs.length - n + 0.5) / (n + 0.5));
+        score += (idf * (f * (k1 + 1))) / (f + norm);
+      }
+      return { value, score, matches: [...freq.keys()].sort((a, b) => df.get(a)! - df.get(b)!) };
     })
     .sort((a, b) => b.score - a.score);
 }
@@ -94,7 +112,7 @@ export function match(docs: Documents, card: Card, purpose: Purpose) {
     return { sources, warnings };
   }
   const samples = ctx?.current ?? [];
-  if (!samples.length) warnings.push('没有可用的同体裁中文原稿，可继续使用任务要求或补充来源。');
+  if (!samples.length) warnings.push('没有可用的同体裁中文样本，可继续使用任务要求或补充来源。');
   if (purpose === 'rules') {
     for (const s of samples)
       for (const line of s.obs)
