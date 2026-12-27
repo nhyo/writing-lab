@@ -295,7 +295,7 @@ test('G09 原句重合与角色数字复核、撤销用途和删除历史', asyn
   assert.equal(docs.list().length, 0);
 });
 
-test('历史稿按 Human 选为范例，清除结果后旧预览失效', async (t) => {
+test('历史稿按 GPTZero Human 选为范例，撤回外检后旧预览失效', async (t) => {
   const { docs, writing, card, options, preview, send, sent } = setup(t);
   const { localReview } = require('../dist/services/local-review');
   const check = localReview(docs, async () => ({ model: 'fixture', scores: [0.94], tokens: 8 }));
@@ -306,10 +306,14 @@ test('历史稿按 Human 选为范例，清除结果后旧预览失效', async (
     body: '校园地图怎么走？',
   });
   await check(out);
+  assert.equal(options().length, 0);
+  docs.setReport(out.id, { version: out.version, revision: 1, gptzero: 'Human', turnitin: '' });
   const ex = options().find((s) => s.kind === 'example');
   assert.equal(ex.version, out.version);
   const ticket = preview('draft', [ex.key]);
   await check({ ...out, clear: true });
+  assert.equal(options().length, 1);
+  docs.setReport(out.id, { version: out.version, revision: 2, gptzero: '', turnitin: '' });
   await assert.rejects(send(ticket));
   assert.equal(sent.length, 0);
   assert.equal(options().length, 0);

@@ -91,6 +91,12 @@ test('本机身份隔离文库、风格、素材、历史和原件，切换后�
   await call(b, 'writing/send', { purpose: 'draft', ticket: preview.ticket, confirm: true }, 400);
   await call(b, 'style/view', { profile: first.profiles[0].id }, 400);
   await call(b, 'local-review', { version: doc.version }, 400);
+  await call(
+    b,
+    'documents/' + doc.id + '/report',
+    { version: doc.version, revision: 1, gptzero: 'Human', turnitin: '' },
+    400,
+  );
   await call(b, 'documents/' + doc.id, undefined, 400);
   await call(b, 'documents/' + out.id, undefined, 400);
   await call(b, 'documents/' + doc.id, { action: 'edit', revision: 1, body: '越界' }, 400);

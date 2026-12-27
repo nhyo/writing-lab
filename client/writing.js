@@ -140,7 +140,7 @@ const Writer = (() => {
    .join('')}
  <div class="spread"><p>${allowed ? '预览在本机完成，最多 ' + data.maxInput + ' 个输入字符。' : '请先编辑任务，选择允许的协助范围。'}</p>${allowed ? b('preview', '核对发送内容', '', 'primary') : b('edit', '设置协助范围')}</div>`;
   }
-  const label = (r) => state.documents.find((d) => d.id === r.document_id)?.label;
+  const result = (r) => state.documents.find((d) => d.id === r.document_id);
   const stamp = (r) =>
     new Date(r.created.replace(' ', 'T') + 'Z').toLocaleString('zh-CN', { hour12: false });
   function runs() {
@@ -152,7 +152,7 @@ const Writer = (() => {
           ) => `<section class="card"><div class="spread"><h3>${modes[r.purpose]} · ${esc(r.card.topic)}</h3>${tag(status[r.state], r.state === 'done' ? 'good' : 'warn')}</div>
  <p>${stamp(r)} · 任务 v${r.revision} · ${esc(r.provider)} ${esc(r.returned_model || r.model)} ${r.purpose === 'draft' || r.purpose === 'import' ? '· ' + conditions[r.condition] : ''}</p>
  <p>${esc(r.summary)}${r.purpose !== 'import' ? ' · 输入 / 输出 token　' + (r.usage?.input ?? '未知') + ' / ' + (r.usage?.output ?? '未知') : ''}</p>
- ${r.output ? `<p>本机自检 · ${esc(label(r) || '未自检')}</p><div class="actions">${b('review', '核对成稿', r.id, 'primary')}${openDoc(r.document_id, '打开历史稿')}${button('delete', '删除历史稿', r.document_id, 'danger')}${b('export', '导出正文', r.id)}</div>` : r.state === 'done' && ['draft', 'import'].includes(r.purpose) ? '<p>历史稿已删除。</p>' : ''}
+ ${r.output ? `<p>${esc(ReviewUI.reportText(result(r)))}　·　本机自检 ${esc(result(r)?.label || '未自检')}</p><div class="actions">${b('review', '核对成稿', r.id, 'primary')}${openDoc(r.document_id, '打开历史稿')}${button('delete', '删除历史稿', r.document_id, 'danger')}${b('export', '导出正文', r.id)}</div>` : r.state === 'done' && ['draft', 'import'].includes(r.purpose) ? '<p>历史稿已删除。</p>' : ''}
  <details><summary>任务与来源 · ${r.sources.length} 项</summary><p>${esc([r.card.audience, r.card.purpose, r.card.outline, r.card.facts, r.card.constraints, r.card.references].filter(Boolean).join(' · '))}</p>
  ${r.sources.map((s) => `<p>${s.slot} · ${kinds[s.kind]} ${s.rule_revision ? '规则 v' + s.rule_revision : ''} ${s.kind === 'statistics' ? r.statistics.map((m) => button('source', title(m.document_id), [m.document_id, m.version_id].join(','), 'link')).join('、') : s.document_id ? button('source', title(s.document_id), [s.document_id, s.version_id, s.segment_id].join(','), 'link') : s.preference ? esc(JSON.parse(s.preference)[1]) + ' v' + JSON.parse(s.preference)[2] : esc(state.materials.find((m) => m.id === s.material_id)?.title)}</p>`).join('')}
  ${r.settings.sourceCount > r.sources.length ? '<p>部分引用已移除。</p>' : ''}</details></section>`,
@@ -186,15 +186,15 @@ const Writer = (() => {
  ${ReviewUI.compare(
    drafts[0].lines.map((s) => s.text),
    drafts[1].lines.map((s) => s.text),
-   label(a),
-   label(b2),
- )}<div class="grid pair-grid">${runs.map((r, i) => `<article class="card"><h3>${conditions[r.condition]} · ${esc(r.returned_model || r.model || r.provider)}</h3><p>本机自检 · ${esc(label(r) || '未自检')}</p><div class="prose">${esc(drafts[i].body)}</div>${b('review', '核对成稿', r.id)}</article>`).join('')}</div>`;
+   result(a),
+   result(b2),
+ )}<div class="grid pair-grid">${runs.map((r, i) => `<article class="card"><h3>${conditions[r.condition]} · ${esc(r.returned_model || r.model || r.provider)}</h3><p>${esc(ReviewUI.reportText(result(r)))}　·　本机自检 ${esc(result(r)?.label || '未自检')}</p><div class="prose">${esc(drafts[i].body)}</div>${b('review', '核对成稿', r.id)}</article>`).join('')}</div>`;
   }
 
   function manual() {
     panel(
       '导入历史稿',
-      `<form id="manual-form"><p>${esc(task.card.topic)} · 默认仅存写作历史，打开历史稿可在本机自检。</p>
+      `<form id="manual-form"><p>${esc(task.card.topic)} · 默认仅存写作历史，打开历史稿可登记外检结果或在本机自检。</p>
  ${select('condition', '实验条件', { unknown: '来源待核实', plain: '普通生成', example: '仅范文', profile: '仅档案', combined: '范文加档案', edited: '生成后人工修订' }, 'unknown')}
  ${area('body', '完整正文', '', 10)}<button class="primary">保存历史稿</button></form>`,
     );

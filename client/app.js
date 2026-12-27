@@ -46,10 +46,10 @@ let state,
   dirty = false;
 const title = (id) => state.documents.find((d) => d.id === id)?.title || '来源已删除';
 function sourceBadge(d) {
-  if (!d?.label) return '';
-  return d.label === 'Human' && ['ai', 'unknown'].includes(d.origin) && d.language === 'zh-CN'
-    ? tag('人类来源 · 自检 Human', 'good')
-    : tag('自检 · ' + d.label);
+  return (
+    (d?.gptzero || d?.turnitin ? tag(ReviewUI.reportText(d), d.passed ? 'good' : '') : '') +
+    (d?.label ? tag('自检 · ' + d.label) : '')
+  );
 }
 const openDoc = (id, label = title(id), cls = 'link') => button('open', label, id, cls);
 function message(text) {
@@ -313,7 +313,7 @@ async function openDocument(id, version = '', focus = '') {
   ${attachments.map((f) => `<small>本机原件 · ${esc(f.name)} · ${f.size} 字节</small>`).join('')}
   ${current && editable && state.documents.find((row) => row.id === id)?.style === 'waiting' ? '<div class="note">正文已保存。仅计算不超过 6,000 个分析单位、100,000 个字符的中文稿。分句范围变化时也会暂停计算。</div>' : ''}
   ${relations.map((r) => `<p>${r.source_id === id ? '关联稿件' : '来源文章'}　${button('source', title(r.source_id === id ? r.target_id : r.source_id), r.source_id === id ? [r.target_id, r.target_version].join(',') : [r.source_id, r.source_version].join(','), 'link')}</p>`).join('')}
-  <details><summary>版本记录 · ${versions.length}</summary>${versions.map((r) => `<div class="spread piece">${button('version', '第 ' + r.number + ' 版', r.id, 'link')}<small>${esc(r.label)} ${r.created_at} UTC</small></div>`).join('')}</details>
+  <details><summary>版本记录 · ${versions.length}</summary>${versions.map((r) => `<div class="spread piece">${button('version', '第 ' + r.number + ' 版', r.id, 'link')}<small>${sourceBadge(r)} ${r.created_at} UTC</small></div>`).join('')}</details>
   ${await ReviewUI.render(detail)}
   <div class="prose">${esc(v.body)}</div>
   <details id="segments"><summary>逐句查看 · 证据与排除范围</summary><div id="pieces"></div></details>`,
@@ -541,6 +541,12 @@ document.addEventListener('click', (e) => {
         await api('cleanup', {});
         await refresh();
         break;
+      case 'report-edit':
+        ReviewUI.edit(detail);
+        break;
+      case 'report-back':
+        if (discard()) await openDocument(detail.doc.id, detail.version.id);
+        break;
       case 'inspect':
       case 'clear-review': {
         const id = detail.doc.id;
@@ -555,7 +561,7 @@ document.addEventListener('click', (e) => {
         const info = await api(path + '/impact');
         panel(
           '彻底删除《' + info.title + '》？',
-          `<div class="note">当前版本 · ${esc(info.preview)}</div><p>将删除整篇文章的 <strong>${info.versions} 个版本</strong>、${info.files} 份原件引用、${info.checks} 条本机自检结果和相关统计。此操作无法撤销。</p>
+          `<div class="note">当前版本 · ${esc(info.preview)}</div><p>将删除整篇文章的 <strong>${info.versions} 个版本</strong>、${info.files} 份原件引用、${info.checks} 条本机自检结果、${info.reports} 版外检登记和相关统计。此操作无法撤销。</p>
         <p>同时移除 ${info.related.length} 条文章关系、${info.snapshots} 份快照、${info.reviews} 个规则版本和 ${info.runs} 次写作中的相关引用。关联的实验备注也会清除。</p>
         <p>影响 ${info.materials.length} 条素材。${info.materials.length ? esc(info.materials.map((m) => m.title).join('、')) + '。仅有此来源的素材会删除，共享素材需重新核实。' : ''}</p>
         <p>其他文章、独立保存的历史稿与文库之外的原文件会保留。</p>

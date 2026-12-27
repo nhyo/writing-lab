@@ -233,12 +233,35 @@ export class Documents {
   list() {
     return rows<Doc>(
       this.db,
-      `SELECT d.*,v.number,(SELECT label FROM local_reviews WHERE version_id=v.id) label,substr(v.body,1,95) preview,
+      `SELECT d.*,v.number,r.gptzero,r.turnitin,r.passed,(SELECT label FROM local_reviews WHERE version_id=v.id) label,substr(v.body,1,95) preview,
       (SELECT group_concat(t.name,'，' ORDER BY dt.rowid) FROM tags t JOIN document_tags dt ON t.id=dt.tag_id WHERE dt.document_id=d.id) tags,
       (SELECT status FROM analysis_jobs WHERE version_id=v.id AND purpose='style' AND revision=v.style_rev) style,
       (SELECT status FROM analysis_jobs WHERE version_id=v.id AND purpose='material' AND revision=v.material_rev) material
-      FROM documents d JOIN document_versions v ON v.id=d.current_id ORDER BY d.updated_at DESC,d.rowid DESC`,
+      FROM documents d JOIN document_versions v ON v.id=d.current_id LEFT JOIN version_reports r ON r.version_id=v.id ORDER BY d.updated_at DESC,d.rowid DESC`,
     );
+  }
+  setReport(id: string, data: Fields) {
+    const db = this.db;
+    return transaction(db, () => {
+      const doc = getDoc(db, id);
+      ensure(doc.area !== 'legacy' && doc.revision === data.revision, '文章或报告已变化，请重新打开');
+      const v = getVersion(db, string(data.version));
+      ensure(v.document_id === doc.id, '报告与文章版本不匹配');
+      const gptzero = choice(data.gptzero, ['', 'Human', 'AI', 'Mixed'] as const) || null;
+      const turnitin = choice(data.turnitin, ['', 'pass', 'fail'] as const) || null;
+      const eligibleNow = () =>
+        !!db.prepare('SELECT 1 FROM style_candidates WHERE version_id=?').get(v.id);
+      const before = eligibleNow();
+      if (gptzero || turnitin)
+        db.prepare(
+          'INSERT OR REPLACE INTO version_reports(version_id,gptzero,turnitin) VALUES(?,?,?)',
+        ).run(v.id, gptzero, turnitin);
+      else db.prepare('DELETE FROM version_reports WHERE version_id=?').run(v.id);
+      if (before !== eligibleNow()) refresh(db, doc.id, ['style']);
+      db.prepare('UPDATE documents SET revision=revision+1 WHERE id=?').run(doc.id);
+      this.event(id, 'report');
+      return { ok: true };
+    });
   }
   detail(id: string, versionId?: string) {
     const db = this.db,
@@ -248,6 +271,9 @@ export class Documents {
     return {
       doc,
       version,
+      report: db
+        .prepare('SELECT gptzero,turnitin,passed FROM version_reports WHERE version_id=?')
+        .get(version.id),
       review: db
         .prepare('SELECT label,human,tokens,model,scores FROM local_reviews WHERE version_id=?')
         .get(version.id),
@@ -261,7 +287,7 @@ export class Documents {
         .all(id, version.id),
       versions: db
         .prepare(
-          'SELECT id,number,parent_id,restored_from,created_at,origin,(SELECT label FROM local_reviews WHERE version_id=document_versions.id) label FROM document_versions WHERE document_id=? ORDER BY number DESC',
+          'SELECT v.id,number,parent_id,restored_from,created_at,origin,c.label,r.gptzero,r.turnitin,r.passed FROM document_versions v LEFT JOIN local_reviews c ON c.version_id=v.id LEFT JOIN version_reports r ON r.version_id=v.id WHERE document_id=? ORDER BY number DESC',
         )
         .all(id),
       relations: db

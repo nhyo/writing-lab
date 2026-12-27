@@ -132,8 +132,9 @@ export function upgradeStatistics(db: DatabaseSync) {
   transaction(db, () => {
     for (const row of rows<{ document_id: string }>(
       db,
-      `SELECT s.document_id FROM style_profile_sources s JOIN style_observations o USING(job_id)
- LEFT JOIN analysis_inputs i USING(job_id) WHERE i.definition IS NULL OR i.definition<>?`,
+      `SELECT s.document_id FROM style_profile_sources s LEFT JOIN style_observations o USING(job_id)
+ LEFT JOIN analysis_inputs i USING(job_id) WHERE s.version_id NOT IN (SELECT version_id FROM style_candidates)
+ OR (o.job_id IS NOT NULL AND (i.definition IS NULL OR i.definition<>?))`,
       definition,
     ))
       refresh(db, row.document_id, ['style']);

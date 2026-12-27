@@ -67,6 +67,11 @@ export function impact(docs: Documents, id: string) {
       'SELECT c.* FROM local_reviews c JOIN document_versions v ON c.version_id=v.id WHERE v.document_id=? ORDER BY v.id',
     )
     .all(id);
+  const reports = db
+    .prepare(
+      'SELECT r.* FROM version_reports r JOIN document_versions v ON r.version_id=v.id WHERE v.document_id=? ORDER BY v.id',
+    )
+    .all(id);
   const runs = db
     .prepare(
       `SELECT run_id FROM writing_sources s JOIN document_versions v ON s.version_id=v.id WHERE v.document_id=?
@@ -84,6 +89,7 @@ export function impact(docs: Documents, id: string) {
       snapshots,
       reviews,
       checks,
+      reports,
       runs,
     ]),
   );
@@ -95,6 +101,7 @@ export function impact(docs: Documents, id: string) {
       .get(doc.current_id)?.preview,
     runs: runs.length,
     checks: checks.length,
+    reports: reports.length,
     versions: versions.length,
     snapshots: snapshots.length,
     reviews: reviews.length,

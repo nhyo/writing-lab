@@ -2,7 +2,6 @@ import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import { root, transaction } from '../db/connection';
 import { ensure, getDoc, getVersion, InputError, string, type Fields } from './common';
-import { refresh } from './analysis';
 import type { Documents } from './documents';
 
 type Output = { model: string; scores: number[]; tokens: number; error?: string };
@@ -44,8 +43,6 @@ export function localReview(docs: Documents, detect: Detector = predict) {
       transaction(db, () => {
         const latest = getDoc(db, doc.id);
         ensure(latest.revision === doc.revision, '文章已更新，请重新自检');
-        const prior = db.prepare('SELECT label FROM local_reviews WHERE version_id=?').get(version.id);
-        let label;
         if (!clear) {
           ensure(result, '模型未返回结果');
           ensure(result.error !== 'length', '可处理 1 至 16,320 个词元，请分篇检查');
@@ -63,7 +60,7 @@ export function localReview(docs: Documents, detect: Detector = predict) {
           // Match the exact token boundaries used by the Python worker.
           const boundary = (i: number) => Math.floor((i * tokens) / scores.length);
           const human = scores.reduce((n, s, i) => n + s * (boundary(i + 1) - boundary(i)), 0) / tokens;
-          label = human >= 0.5 ? 'Human' : 'AI';
+          const label = human >= 0.5 ? 'Human' : 'AI';
           db.prepare('INSERT OR REPLACE INTO local_reviews VALUES(?,?,?,?,?,?)').run(
             version.id,
             model,
@@ -75,12 +72,6 @@ export function localReview(docs: Documents, detect: Detector = predict) {
         } else {
           db.prepare('DELETE FROM local_reviews WHERE version_id=?').run(version.id);
         }
-        if (
-          version.id === latest.current_id &&
-          ['ai', 'unknown'].includes(latest.origin) &&
-          (prior?.label === 'Human') !== (label === 'Human')
-        )
-          refresh(db, doc.id, ['style']);
         docs.event(doc.id, clear ? 'review-cleared' : 'reviewed');
       });
       return { ok: true };

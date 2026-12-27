@@ -33,11 +33,23 @@ function setup(t) {
     match(docs, { genre: info.genre, topic: '校园地图' }, purpose).sources;
   return { db, store, docs, info, change, run, sources };
 }
-test('Human 在风格和范例中生效，逐句排除、禁用和撤回均有效，不授权事实', async (t) => {
+function report(docs, d, gptzero = '', turnitin = '') {
+  return docs.setReport(d.id, {
+    version: d.version,
+    revision: docs.detail(d.id).doc.revision,
+    gptzero,
+    turnitin,
+  });
+}
+test('仅外检通过在风格和范例中生效，逐句排除、禁用和撤回均有效，不授权事实', async (t) => {
   const { docs, info, run, sources, change } = setup(t);
   const d = docs.import(info);
   assert.equal(sources().length, 0);
   await run(0.9)(d);
+  assert.equal(sources().length, 0);
+  report(docs, d, 'Mixed');
+  assert.equal(sources().length, 0);
+  report(docs, d, 'Human', 'fail');
   assert.equal(docs.detail(d.id).doc.origin, 'ai');
   assert.equal(sources()[0].document, d.id);
   assert.equal(sources('facts').length, 0);
@@ -49,15 +61,24 @@ test('Human 在风格和范例中生效，逐句排除、禁用和撤回均有�
   change(d.id, { action: 'enable', enabled: true });
   assert.equal(sources().length, 1);
   await run(0.1)(d);
+  assert.equal(sources().length, 1);
+  report(docs, d, 'AI', 'pass');
+  assert.equal(sources().length, 1);
+  report(docs, d, 'AI', 'fail');
   assert.equal(sources().length, 0);
   const h = docs.create({ ...info, body: '另一份历史稿。' }, 'history');
   await run(0.6)(h);
+  assert.equal(sources().length, 0);
+  report(docs, h, '', 'pass');
   assert.equal(sources()[0].document, h.id);
   assert.equal(sources('facts').length, 0);
   await run(0.9)({ ...h, clear: true });
+  assert.equal(sources().length, 1);
+  report(docs, h);
   assert.equal(sources().length, 0);
   const other = docs.import({ ...info, origin: 'external', body: '其他人的作品。' });
   await run(0.9)(other);
+  report(docs, other, 'Human');
   assert.equal(sources().length, 0);
 });
 test('多版、恢复、原件、自检、失效预览与同名文章隔离', async (t) => {
@@ -70,21 +91,62 @@ test('多版、恢复、原件、自检、失效预览与同名文章隔离', as
   const first = impact(docs, d.id);
   await run(0.8)(d);
   assert.throws(() => remove(docs, d.id, first.key), /变化/);
+  report(docs, d, 'Human');
+  assert.equal(sources().length, 1);
   change(d.id, { action: 'edit', body: '下雪了。核对楼层。' });
   assert.equal(sources().length, 0);
   const second = docs.detail(d.id).version.id;
   await run(0.8)({ version: second });
+  report(docs, { ...d, version: second }, '', 'pass');
+  assert.equal(sources().length, 1);
   change(d.id, { action: 'restore', version: d.version });
   assert.equal(sources().length, 0);
   assert.equal(docs.detail(d.id, d.version).review.label, 'Human');
   const last = impact(docs, d.id);
+  assert.equal(last.reports, 2);
   assert.deepEqual([last.versions, last.checks, last.files], [3, 2, 1]);
   assert.equal(fs.readdirSync(store.originals).length, 1);
   assert.equal(remove(docs, d.id, last.key).pending, 0);
   assert.equal(fs.readdirSync(store.originals).length, 0);
   assert.equal(docs.list()[0].id, sibling.id);
+  assert.equal(db.prepare('SELECT count(*) n FROM version_reports').get().n, 0);
   assert.equal(db.prepare('SELECT count(*) n FROM local_reviews').get().n, 0);
   assert.equal(db.prepare('SELECT count(*) n FROM document_versions').get().n, 1);
+});
+test('外检按版本核对，拒绝过期、跨文章、缺失及无效平台结果', (t) => {
+  const { docs, info, sources } = setup(t);
+  const first = docs.import(info);
+  const second = docs.import({ ...info, body: '另一篇生成稿。' });
+  const data = { version: first.version, revision: 1, gptzero: 'Human', turnitin: '' };
+  assert.throws(() => docs.setReport(second.id, data));
+  assert.throws(() => docs.setReport(first.id, { ...data, gptzero: 'pass' }));
+  assert.throws(() => docs.setReport(first.id, { ...data, turnitin: 'Human' }));
+  assert.throws(() => docs.setReport(first.id, { ...data, turnitin: undefined }));
+  docs.setReport(first.id, data);
+  assert.throws(() => docs.setReport(first.id, data), /变化/);
+  assert.equal(sources().length, 1);
+  assert.equal(docs.detail(first.id).report.passed, 1);
+  assert.equal(docs.detail(second.id).report, undefined);
+});
+test('升级第 10 版文库撤下仅由本机 Human 纳入的样本，保留原稿与自检', async (t) => {
+  const { db, docs, run, info, sources } = setup(t);
+  db.exec('DROP TABLE version_reports; DROP VIEW style_candidates; PRAGMA user_version=10');
+  const sql = fs.readFileSync('server/db/migrations/010-local-reviews.sql', 'utf8');
+  db.exec(sql.slice(sql.indexOf('CREATE VIEW style_candidates')));
+  const original = docs.import({ ...info, origin: 'original', body: '作者记录校园地图。' });
+  const d = docs.import(info);
+  const { refresh, upgradeStatistics } = require('../dist/services/analysis');
+  await run(0.95)(d);
+  refresh(db, d.id, ['style']);
+  assert.equal(sources().filter((s) => s.kind === 'example').length, 2);
+  migrate(db);
+  upgradeStatistics(db);
+  assert.deepEqual(
+    sources().map((s) => s.document),
+    [original.id],
+  );
+  assert.equal(docs.detail(d.id).review.label, 'Human');
+  assert.equal(docs.detail(d.id).report, undefined);
 });
 test('自检失败不覆盖，过期异步结果不写入，窗口按词元加权', async (t) => {
   const { docs, info, run, change } = setup(t);

@@ -102,6 +102,9 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
     experiments: experiments(docs),
     pending: pending(docs).length,
   }));
+  route('POST', '/api/documents/:id/report', ({ docs }, req) =>
+    docs.setReport(id(req), fields(req.body)),
+  );
   route('GET', '/api/documents/:id', ({ docs }, req) =>
     docs.detail(id(req), string(fields(req.query).version)),
   );
