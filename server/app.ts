@@ -11,6 +11,7 @@ import { cleanFiles, pending, impact, remove } from './services/cleanup';
 import { review } from './services/review';
 import type { Provider } from './services/provider';
 import { Identities, type Workspace } from './identities';
+import { revisionView, reviseDraft } from './services/revisions';
 
 export function buildApp(folder?: string, provider?: Provider, detector?: Detector) {
   const app = Fastify({ bodyLimit: 32 * 1024 * 1024, logger: false });
@@ -60,6 +61,7 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
     ['/style.js', 'client/style.js', 'text/javascript'],
     ['/review.js', 'client/review.js', 'text/javascript'],
     ['/writing.js', 'client/writing.js', 'text/javascript'],
+    ['/revisions.js', 'client/revisions.js', 'text/javascript'],
     ['/app.js', 'client/app.js', 'text/javascript'],
     ['/style.css', 'client/style.css', 'text/css'],
     ['/files.js', 'web/files.js', 'text/javascript'],
@@ -97,7 +99,13 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
   route('POST', '/api/model-settings', ({ settings }, req) => settings.save(fields(req.body)));
   route('POST', '/api/model-settings/test', ({ settings }, req) => settings.test(fields(req.body)));
   route('GET', '/api/writing', ({ writing }) => writing.list());
-  route('GET', '/api/writing/:id/review', ({ docs }, req) => review(docs, id(req)));
+  route('GET', '/api/writing/:id/review', ({ docs }, req) =>
+    review(docs, id(req), string(fields(req.query).version)),
+  );
+  route('GET', '/api/revisions/:id', ({ docs }, req) =>
+    revisionView(docs, id(req), string(fields(req.query).version)),
+  );
+  route('POST', '/api/revisions/:id', ({ docs }, req) => reviseDraft(docs, id(req), fields(req.body)));
   route('GET', '/api/writing/:id/history', ({ writing }, req) => writing.history(id(req)));
   route('POST', '/api/writing/tasks', ({ writing }, req) => writing.save(fields(req.body)));
   route('POST', '/api/writing/options', ({ writing }, req) => writing.options(fields(req.body)));

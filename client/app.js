@@ -308,8 +308,8 @@ async function openDocument(id, version = '', focus = '') {
   panel(
     d.title,
     `<div class="badges">${tag(d.genre, 'good')}${tag(languages[d.language])}${tag(origins[current ? d.origin : v.origin])}${tag('第 ' + v.number + ' 版')}${!d.enabled ? tag('已禁用', 'warn') : ''}</div>
-  <div class="actions">${editable ? (current ? button('edit', '编辑文章', '', 'primary') + button('toggle', d.enabled ? '禁用文章' : '启用文章') + exclusion('style') + exclusion('material') : button('restore', '恢复为新版', '', 'primary')) : ''}${button('delete', '彻底删除文章', d.id, 'danger')}</div>
-  <p>${editable ? '默认不逐字复用或跨体裁使用。模型外发须在写作台逐次确认。' : '历史记录，仅供查阅。'}${v.body.length > 100000 ? '长文已完整保存。' : ''}</p>
+  <div class="actions">${editable ? (current ? button('edit', '编辑文章', '', 'primary') + button('toggle', d.enabled ? '禁用文章' : '启用文章') + exclusion('style') + exclusion('material') : button('restore', '恢复为新版', '', 'primary')) : d.area === 'history' ? button('revise', current ? '修订历史稿' : '查看与恢复', [d.id, v.id].join(','), 'primary') : ''}${button('delete', '彻底删除文章', d.id, 'danger')}</div>
+  <p>${editable ? '默认不逐字复用或跨体裁使用。模型外发须在写作台逐次确认。' : d.area === 'history' ? '修订保留首稿，外检结果按版登记。' : '历史记录，仅供查阅。'}${v.body.length > 100000 ? '长文已完整保存。' : ''}</p>
   ${attachments.map((f) => `<small>本机原件 · ${esc(f.name)} · ${f.size} 字节</small>`).join('')}
   ${current && editable && state.documents.find((row) => row.id === id)?.style === 'waiting' ? '<div class="note">正文已保存。仅计算不超过 6,000 个分析单位、100,000 个字符的中文稿。分句范围变化时也会暂停计算。</div>' : ''}
   ${relations.map((r) => `<p>${r.source_id === id ? '关联稿件' : '来源文章'}　${button('source', title(r.source_id === id ? r.target_id : r.source_id), r.source_id === id ? [r.target_id, r.target_version].join(',') : [r.source_id, r.source_version].join(','), 'link')}</p>`).join('')}
@@ -463,6 +463,8 @@ document.addEventListener('click', (e) => {
     if (act.startsWith('style-')) return StyleLab.handle(act.slice(6), v);
     if (act.startsWith('write-')) return Writer.handle(act.slice(6), v);
     switch (act) {
+      case 'revise':
+        return Revisions.open(...v.split(','));
       case 'identities': {
         const picker = await api('session');
         if (!picker.current) return location.reload();

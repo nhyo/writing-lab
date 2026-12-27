@@ -1,0 +1,60 @@
+import { transaction } from '../db/connection';
+import { choice, ensure, getDoc, getVersion, one, rows, string, type Fields } from './common';
+import type { Documents } from './documents';
+
+export function historyDoc(docs: Documents, id: string) {
+  const doc = getDoc(docs.db, id);
+  ensure(doc.area === 'history', '仅支持写作历史中的稿件');
+  return doc;
+}
+
+export function currentDraft(docs: Documents, id: string, data: Fields) {
+  const doc = historyDoc(docs, id);
+  ensure(
+    doc.current_id === data.base && doc.revision === data.revision,
+    '稿件已更新，请复制尚未保存的修改后重新打开',
+  );
+  return { doc, base: getVersion(docs.db, doc.current_id) };
+}
+
+export function revisionView(docs: Documents, id: string, version?: string) {
+  const doc = historyDoc(docs, id),
+    v = getVersion(docs.db, version || doc.current_id);
+  ensure(v.document_id === id, '版本不属于这篇稿件');
+  const versions = rows<{ id: string; number: number }>(
+    docs.db,
+    'SELECT id,number,parent_id,restored_from,created_at FROM document_versions WHERE document_id=? ORDER BY number DESC',
+    id,
+  );
+  const run = one<{ id: string; task_id: string; output: string }>(
+    docs.db,
+    'SELECT r.id,r.task_id,r.output FROM writing_runs r JOIN document_versions v ON r.output=v.id WHERE v.document_id=?',
+    id,
+  );
+  return { doc, version: v, versions, run };
+}
+
+export function reviseDraft(docs: Documents, id: string, data: Fields) {
+  return transaction(docs.db, () => {
+    const { doc, base } = currentDraft(docs, id, data);
+    const action = choice(data.action, ['edit', 'restore'] as const);
+    const prior = action === 'restore' ? getVersion(docs.db, string(data.version)) : null;
+    if (prior) ensure(prior.document_id === id && prior.id !== base.id, '请选择本篇的其他版本');
+    const body = prior?.body ?? data.body;
+    ensure(
+      typeof body === 'string' &&
+        body.trim() &&
+        body.length <= 100000 &&
+        !body.includes('\0') &&
+        !/[\uD800-\uDFFF]/u.test(body),
+      '正文不能为空、含无效字符或超过 10 万个 UTF-16 单位',
+    );
+    ensure(prior || body !== base.body, '正文没有变化');
+    const version = docs.append(id, body, doc.origin, null, prior?.id ?? null);
+    docs.db
+      .prepare('UPDATE documents SET revision=revision+1,updated_at=CURRENT_TIMESTAMP WHERE id=?')
+      .run(id);
+    docs.event(id, 'history-' + action);
+    return { id, version };
+  });
+}

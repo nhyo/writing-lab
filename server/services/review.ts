@@ -15,7 +15,7 @@ type Ref = {
   rule_revision: number | null;
   preference: string | null;
 };
-export function review(docs: Documents, id: string) {
+export function review(docs: Documents, id: string, version?: string) {
   const { db } = docs;
   const r = one<{ output: string | null; card: string }>(
     db,
@@ -24,7 +24,10 @@ export function review(docs: Documents, id: string) {
   );
   ensure(r.output, '成稿已移除');
   const card: Card = JSON.parse(r.card);
-  const body = getVersion(db, r.output).body;
+  const first = getVersion(db, r.output);
+  const target = version ? getVersion(db, version) : first;
+  ensure(target.document_id === first.document_id);
+  const body = target.body;
   const available = new Materials(docs).list().filter((m) => m.available);
   const refs = rows<Ref>(db, 'SELECT * FROM writing_sources WHERE run_id=? ORDER BY rowid', id);
   const facts = [card.facts, card.outline];

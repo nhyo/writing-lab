@@ -152,7 +152,7 @@ const Writer = (() => {
           ) => `<section class="card"><div class="spread"><h3>${modes[r.purpose]} · ${esc(r.card.topic)}</h3>${tag(status[r.state], r.state === 'done' ? 'good' : 'warn')}</div>
  <p>${stamp(r)} · 任务 v${r.revision} · ${esc(r.provider)} ${esc(r.returned_model || r.model)} ${r.purpose === 'draft' || r.purpose === 'import' ? '· ' + conditions[r.condition] : ''}</p>
  <p>${esc(r.summary)}${r.purpose !== 'import' ? ' · 输入 / 输出 token　' + (r.usage?.input ?? '未知') + ' / ' + (r.usage?.output ?? '未知') : ''}</p>
- ${r.output ? `<p>${esc(ReviewUI.reportText(result(r)))}　·　本机自检 ${esc(result(r)?.label || '未自检')}</p><div class="actions">${b('review', '核对成稿', r.id, 'primary')}${openDoc(r.document_id, '打开历史稿')}${button('delete', '删除历史稿', r.document_id, 'danger')}${b('export', '导出正文', r.id)}</div>` : r.state === 'done' && ['draft', 'import'].includes(r.purpose) ? '<p>历史稿已删除。</p>' : ''}
+ ${r.output ? `<p>${esc(ReviewUI.reportText(result(r)))}　·　本机自检 ${esc(result(r)?.label || '未自检')}</p><div class="actions">${button('revise', '修订历史稿', r.document_id, 'primary')}${b('review', '核对成稿', r.id)}${openDoc(r.document_id, '打开历史稿')}${button('delete', '删除历史稿', r.document_id, 'danger')}${b('export', '导出正文', r.id)}</div>` : r.state === 'done' && ['draft', 'import'].includes(r.purpose) ? '<p>历史稿已删除。</p>' : ''}
  <details><summary>任务与来源 · ${r.sources.length} 项</summary><p>${esc([r.card.audience, r.card.purpose, r.card.outline, r.card.facts, r.card.constraints, r.card.references].filter(Boolean).join(' · '))}</p>
  ${r.sources.map((s) => `<p>${s.slot} · ${kinds[s.kind]} ${s.rule_revision ? '规则 v' + s.rule_revision : ''} ${s.kind === 'statistics' ? r.statistics.map((m) => button('source', title(m.document_id), [m.document_id, m.version_id].join(','), 'link')).join('、') : s.document_id ? button('source', title(s.document_id), [s.document_id, s.version_id, s.segment_id].join(','), 'link') : s.preference ? esc(JSON.parse(s.preference)[1]) + ' v' + JSON.parse(s.preference)[2] : esc(state.materials.find((m) => m.id === s.material_id)?.title)}</p>`).join('')}
  ${r.settings.sourceCount > r.sources.length ? '<p>部分引用已移除。</p>' : ''}</details></section>`,
@@ -180,7 +180,9 @@ const Writer = (() => {
       a.settings.comparison &&
       a.settings.comparison === b2.settings.comparison &&
       a.returned_model === b2.returned_model;
-    const drafts = await Promise.all(runs.map((r) => api('writing/' + r.id + '/review')));
+    const drafts = await Promise.all(
+      runs.map((r) => api('writing/' + r.id + '/review?version=' + result(r).current_id)),
+    );
     $('paired').innerHTML =
       `<div class="note">${comparable ? '任务、模型设置、事实和范例一致。请另核对写法条件。' : '条件不同或缺少模型记录，不能直接归因。'} 以下差异按稿件一到稿件二展示。</div>
  ${ReviewUI.compare(
@@ -252,7 +254,8 @@ const Writer = (() => {
     message(error?.message || result.summary);
   }
   async function inspect(id, download) {
-    const item = await api('writing/' + id + '/review');
+    const current = result(history.find((r) => r.id === id));
+    const item = await api('writing/' + id + '/review?version=' + current.current_id);
     if (download) {
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([item.body], { type: 'text/plain;charset=utf-8' }));
