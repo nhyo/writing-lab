@@ -4,7 +4,7 @@
 
 [体验现有离线分析](./web/index.html) · [项目需求 v0.3](./docs/PRD.md) · [数据库设计](./docs/database-design.md) · [开源项目与模型选型](./docs/native-writing-reuse.md) · [操作与算法说明](./docs/guide.md)
 
-[架构与技术决策](docs/architecture.md) · [第一阶段任务与验收](docs/phase-1.md) · [第二阶段任务与验收](docs/phase-2.md) · [第三阶段任务与验收](docs/phase-3.md)
+[架构与技术决策](docs/architecture.md) · [第一阶段任务与验收](docs/phase-1.md) · [第二阶段任务与验收](docs/phase-2.md) · [第三阶段任务与验收](docs/phase-3.md) · [第四阶段技术路线与计划](docs/phase-4.md)
 
 ## 现在可以使用什么
 
