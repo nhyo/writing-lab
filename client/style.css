@@ -1158,3 +1158,32 @@ summary {
     grid-template-columns: repeat(5, minmax(0, 1fr));
   }
 }
+
+.shelf-tabs {
+  display: flex;
+  gap: 28px;
+  border-bottom: 1px solid var(--line);
+  margin-top: 24px;
+}
+.shelf-tabs button {
+  padding: 11px 0;
+  border: 0;
+  border-bottom: 3px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+}
+.shelf-tabs button[aria-current='true'] {
+  border-color: var(--green);
+  color: var(--green);
+}
+.shelf-tabs + .tools {
+  margin-top: 18px;
+}
+.genre-field[hidden],
+label[hidden] {
+  display: none;
+}
+#preview .genre-field {
+  max-width: 330px;
+}

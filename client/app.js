@@ -177,60 +177,8 @@ function render() {
     ? `<div class="note">还有 ${state.pending} 份原件待清理。 ${button('cleanup', '重试清理')}</div>`
     : '';
   $('app').innerHTML =
-    warning + { library, profiles, materials, legacy, writing: Writer.dashboard }[page]();
-  if (page === 'library') {
-    for (const id of ['query', 'genre', 'status']) $(id).oninput = filter;
-    filter();
-  }
-}
-function library() {
-  const used = state.genres.filter((g) => g.count);
-  return (
-    heading(
-      '上传自己的原稿，在本机整理写法与素材。',
-      button('import', '导入文件') + button('new', '＋  添加文章', '', 'primary'),
-    ) +
-    `<div class="tools"><input type="search" id="query" placeholder="搜索标题、标签或正文" aria-label="搜索文章"><select aria-label="筛选体裁" id="genre"><option value="">全部体裁</option>${used.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select>
-  <select id="status" aria-label="筛选状态"><option value="">全部状态</option><option value="1">已启用</option><option value="0">已禁用</option></select><small id="total"></small></div><div id="results"></div>`
-  );
-}
-let searchCounter = 0;
-async function filter() {
-  const request = ++searchCounter;
-  const q = $('query').value.trim().toLowerCase();
-  let matches = [];
-  try {
-    if (q) matches = await api('search?q=' + encodeURIComponent(q));
-  } catch (err) {
-    message(err.message);
-    return;
-  }
-  if (request !== searchCounter || page !== 'library') return;
-  const all = state.documents.filter((d) => d.area === 'library');
-  const docs = all.filter(
-    (d) =>
-      (!$('genre').value || d.genre_id === $('genre').value) &&
-      (!$('status').value || String(d.enabled) === $('status').value) &&
-      (matches.includes(d.id) || [d.title, d.tags, d.genre].join(' ').toLowerCase().includes(q)),
-  );
-  $('total').textContent = docs.length + ' 篇文章';
-  $('results').innerHTML = !all.length
-    ? empty(
-        '从一篇原稿开始',
-        '建议选择未经 AI 代写或润色的中文文章。可直接粘贴，也可批量导入 TXT、Markdown 和 DOCX。',
-        button('new', '粘贴第一篇原稿', '', 'primary'),
-      )
-    : !docs.length
-      ? '<p>没有符合条件的文章。</p>'
-      : `<div class="list">${docs
-          .map(
-            (
-              d,
-            ) => `<article class="entry"><div class="body">${openDoc(d.id, d.title, 'title')}<p>${esc(d.preview)}</p>
-    <div class="badges">${tag(genreLabel(d.genre), d.genre ? 'good' : 'warn')}${tag(languages[d.language])}${tag(origins[d.origin])}${sourceBadge(d)}${d.tags ? tag(d.tags) : ''}<small>第 ${d.number} 版</small></div></div>
-    <div>${!d.enabled ? tag('已禁用', 'warn') : `<small>风格 · ${statuses[d.style]}<br>素材 · ${statuses[d.material]}</small>`}</div><div class="actions">${openDoc(d.id, '查看文章', 'compact')}${button('delete', '彻底删除', d.id, 'danger compact')}</div></article>`,
-          )
-          .join('')}</div>`;
+    warning + { library: Shelf.render, profiles, materials, legacy, writing: Writer.dashboard }[page]();
+  if (page === 'library') Shelf.ready();
 }
 function profiles() {
   return StyleLab.render();
@@ -329,7 +277,14 @@ function editor(d = {}, body = '') {
       modal.close();
       page = 'library';
       await refresh();
-      message(result.duplicate ? '正文已存在，保留原来源与授权。' : '已保存到本机文库');
+      const saved = state.documents.find((x) => x.id === result.id);
+      message(
+        result.duplicate
+          ? `正文已存在，保留原来源、授权和体裁「${genreLabel(saved?.genre)}」。`
+          : saved?.genre
+            ? '已保存到本机文库'
+            : '已保存到本机文库，可在「未分类」中选择体裁',
+      );
     });
   };
 }
@@ -432,6 +387,7 @@ function upload(json) {
     json ? '导入旧实验' : '批量导入原稿',
     `<p>${json ? '保留原始角色、备注和评价，来源待核实。' : '请选择未经 AI 代写或润色的原稿。每份文件不超过 20 MB，DOCX 仅提取普通正文，请核对表格和修订内容。'}</p>
   <label>选择本机文件<input id="files" type="file" ${json ? 'accept=".json"' : 'accept=".txt,.md,.docx" multiple'}></label>
+  ${json ? '' : genreField('', '请统一选择体裁，留空将进入未分类')}
   ${json ? '' : '<label><input id="keep" type="checkbox" checked> 在文库中保留原始文件</label>'}
   <div id="preview"></div><div class="actions"><button class="primary" type="button" id="commit" disabled>确认导入</button></div>`,
   );
@@ -456,7 +412,7 @@ function upload(json) {
               files.push({ block, data: JSON.parse(raw) });
             } else {
               const body = await Files.text(file);
-              block.innerHTML = `<strong>${esc(file.name)}</strong><p>${esc(body.slice(0, 180))}${body.length > 180 ? '…' : ''}</p>`;
+              block.innerHTML = `<strong>${esc(file.name)}</strong><p>${esc(body.slice(0, 180))}${body.length > 180 ? '…' : ''}</p>${genreField('*', '这一篇的体裁').replace('<option', '<option value="*" selected>沿用统一选择</option><option')}`;
               files.push({ block, file, data: { body, title: file.name.replace(/\.[^.]+$/, '') } });
             }
           } catch (e) {
@@ -471,15 +427,28 @@ function upload(json) {
     });
   $('commit').onclick = () =>
     run(async () => {
+      let shared = '',
+        blank = 0;
+      // A new shared genre is created before the first file, so a bad name stops nothing halfway.
+      if (!json) shared = await pickedGenre($('panel'));
       $('commit').disabled = true;
       $('files').disabled = true;
       for (const item of files) {
         try {
           const { file, data } = item;
+          if (!json) {
+            const own = await pickedGenre(item.block);
+            data.genreId = own === '*' ? shared : own;
+          }
           if (file && $('keep').checked) data.file = { name: file.name, bytes: await bytes(file) };
           const result = await api(json ? 'experiments' : 'documents', data);
+          if (!json && !result.duplicate && !data.genreId) blank++;
           item.block.textContent =
-            (file?.name || '实验') + (result.duplicate ? ' · 已存在，未重复导入' : ' · 导入成功');
+            (file?.name || '实验') +
+            (result.duplicate
+              ? ' · 已存在，未重复导入' + (json ? '' : '，原有体裁不变')
+              : ' · 导入成功' +
+                (json ? '' : ' · ' + genreLabel(state.genres.find((g) => g.id === data.genreId)?.name)));
         } catch (err) {
           item.block.textContent = err.message;
           item.block.classList.add('error');
@@ -487,6 +456,13 @@ function upload(json) {
       }
       $('files').disabled = false;
       page = json ? 'legacy' : 'library';
+      dirty = false;
+      if (blank) {
+        const next = document.createElement('div');
+        next.className = 'note';
+        next.innerHTML = `${blank} 篇没有选择体裁。 ${button('shelf-view', '去未分类', 'blank', 'link')}`;
+        $('preview').append(next);
+      }
       await refresh();
     });
 }
@@ -505,6 +481,7 @@ document.addEventListener('click', (e) => {
       await refresh();
       return;
     }
+    if (act.startsWith('shelf-')) return Shelf.handle(act.slice(6), v);
     if (act.startsWith('style-')) return StyleLab.handle(act.slice(6), v);
     if (act.startsWith('write-')) return Writer.handle(act.slice(6), v);
     switch (act) {

@@ -65,6 +65,7 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
   for (const [url, path, type] of [
     ['/', 'client/index.html', 'text/html'],
     ['/settings.js', 'client/settings.js', 'text/javascript'],
+    ['/library.js', 'client/library.js', 'text/javascript'],
     ['/style.js', 'client/style.js', 'text/javascript'],
     ['/review.js', 'client/review.js', 'text/javascript'],
     ['/writing.js', 'client/writing.js', 'text/javascript'],
