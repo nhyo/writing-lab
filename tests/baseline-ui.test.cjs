@@ -8,10 +8,10 @@ const { openStore } = require('../dist/db/connection');
 const { Documents } = require('../dist/services/documents');
 const { join } = require('./fixtures/styles.cjs');
 
-test('H04 稳定特征页 · 逐篇数值、原句、停用后重算和窄屏', async (t) => {
+test('H04 H05 稳定特征与自动发现 · 逐篇数值、原句、加入并确认规则、停用后重算和窄屏', async (t) => {
   const dir = fs.mkdtempSync(path.resolve('private/baseline-ui-'));
   const docs = new Documents(openStore(dir));
-  const ids = [1, 2, 3, 4, 5].map((n) => docs.import({ title: '合成文章' + n, genre: '随笔', body: `为什么第${n}次还要核对？我们把记录重新看了一遍，又补上了缺少的部分。` }).id);
+  const ids = [1, 2, 3, 4, 5].map((n) => docs.import({ title: '合成文章' + n, genre: '随笔', body: `为什么第${n}次还要核对？我们把记录重新看了一遍，又补上了缺少的部分。谁还记得第${n}次的结果？` }).id);
   join(docs.db, '边做边写', ...ids);
   docs.db.close();
   const app = buildApp(dir);
@@ -45,6 +45,23 @@ test('H04 稳定特征页 · 逐篇数值、原句、停用后重算和窄屏', 
   await click('定位原句');
   await page.locator('.piece.focus').waitFor();
   await click('关闭');
+  await click('规则与反例');
+  const found = page.locator('[data-found="closeQuestion:high"]');
+  assert.match(await found.innerText(), /尚未与模型对比/);
+  await page.locator('[data-found="openQuestion:high"]').getByRole('button', { name: '查看已有规则' }).waitFor();
+  await shot('found-desktop');
+  await found.getByRole('button', { name: '查看依据' }).click();
+  await page.getByText('以提问结尾', { exact: false }).first().waitFor();
+  assert.equal(await page.getByRole('button', { name: '标注原句' }).count(), 0);
+  await click('关闭');
+  await found.getByRole('button', { name: '加入规则' }).click();
+  await found.waitFor({ state: 'detached' });
+  const rule = page.locator('section.card').filter({ has: page.getByRole('heading', { name: '末句是提问' }) });
+  await rule.getByRole('button', { name: '确认规则' }).click();
+  await rule.getByText('已启用').waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot('found-narrow');
+  await page.setViewportSize({ width: 1280, height: 900 });
   await click('来源与快照');
   await click('移出风格');
   await click('稳定特征');

@@ -4,6 +4,7 @@ const StyleLab = (() => {
     genre = '',
     view,
     habits,
+    found,
     tab = '统计概览';
   const tabs = ['统计概览', '稳定特征', '规则与反例', '我的偏好', '来源与快照'];
   const statuses = { candidate: '待确认', confirmed: '已确认', disabled: '已停用' };
@@ -28,10 +29,11 @@ const StyleLab = (() => {
     if (!items.some((p) => p.id === id))
       id = (items.find((p) => p.samples.length) || items[0])?.id || '';
     view = id ? await read() : null;
-    await loadHabits();
+    await loadTab();
   }
-  async function loadHabits() {
+  async function loadTab() {
     habits = view?.samples.length && tab === '稳定特征' ? await read({ habits: '1' }) : null;
+    found = view?.samples.length && tab === '规则与反例' ? await read({ suggest: '1' }) : null;
   }
   function draw() {
     const top = heading(
@@ -149,14 +151,32 @@ const StyleLab = (() => {
   }
   const summary = (r) =>
     `${r.counts.support} 支持 · ${r.counts.counter} 反例 · ${r.counts.unknown} 证据不足`;
+  function discovered() {
+    if (!found) return '';
+    const { list, articles, drafts, limits } = found;
+    const why =
+      articles < limits.stable
+        ? `至少需要 ${limits.stable} 篇文章，现有 ${articles} 篇。`
+        : drafts < limits.reference
+          ? `完整的无规则模型初稿现有 ${drafts} 份，满 ${limits.reference} 份后才能判断用词、标点和句长，目前只检查开头和结尾。`
+          : `依据 ${articles} 篇文章，与 ${drafts} 份模型初稿对比。`;
+    return `<section class="card"><h2>自动发现 · ${list.length}</h2><p>${why}加入后仍需你确认才会用于起草。</p>
+ ${list
+   .map(
+     (r) => `<div class="spread decision" data-found="${r.id}"><div><strong>${esc(r.statement)}</strong>　${tag(r.distinct ? '与模型初稿不同' : '每篇都这样，尚未与模型对比', r.distinct ? 'good' : '')} ${r.firm ? '' : tag('初步观察', 'warn')}<br><small>建议　${esc(r.advice)}　·　${summary(r)}</small></div>
+ <div class="row">${b('found', '查看依据', r.id, 'compact')}${r.rule ? b('reviews', '查看已有规则', r.rule, 'compact') : b('adopt', '加入规则', r.id, 'compact')}</div></div>`,
+   )
+   .join('') || '<p>暂时没有新的候选。</p>'}</section>`;
+  }
   function rules() {
     return (
+      discovered() +
       `<div class="spread section-head"><p>每篇只计一次。支持篇数反映样本覆盖情况。</p>${b('edit', '＋ 手工归纳')}</div>` +
       view.rules
         .map(
           (r) => `<section class="card">
  <div class="spread"><h2>${esc(r.statement)}</h2><div class="row">${tag(r.topic)}${tag(r.active ? '已启用' : r.status === 'confirmed' ? '缺少支持，已退出' : statuses[r.status], r.active ? 'good' : 'warn')}</div></div>
- <p>${esc(r.advice)} · ${r.method === 'question' ? '首句字面检查' : r.extracted ? '模型提取' : '作者归纳'} · 第 ${r.revision} 版</p>
+ <p>${esc(r.advice)} · ${r.method === 'question' ? '首句字面检查' : r.template ? '自动发现，逐篇判断' : r.extracted ? '模型提取' : '作者归纳'} · 第 ${r.revision} 版</p>
  <div class="row rule-counts">${Object.entries(verdicts)
    .map(([k, v]) => b('reviews', v + ' ' + r.counts[k], r.rule_id + ',' + k))
    .join('')}</div>
@@ -310,7 +330,7 @@ const StyleLab = (() => {
  <div class="spread"><h3>${esc(x.title)}</h3>${tag(verdicts[x.verdict], x.verdict === 'support' ? 'good' : 'warn')}</div>
  <p>${x.manual ? (r.extracted ? '证据标注' : '人工复核') : '本机检查'} · ${esc(x.reason)}</p>
  ${x.marks.map((m) => `<p>${button('source', verdicts[m.verdict] + ' · 定位原句', [x.id, x.version, m.segment].join(','), 'link')} ${esc(m.reason)} ${x.manual ? b('clear', '移除标注', r.rule_id + ',' + m.segment, 'compact') : ''}</p>`).join('')}
- ${r.method === 'question' && !x.marks.length ? '' : b('mark', '标注原句', r.rule_id + ',' + x.id, 'compact')}</div>`,
+ ${!r.rule_id || (r.method === 'question' && !x.marks.length) ? '' : b('mark', '标注原句', r.rule_id + ',' + x.id, 'compact')}</div>`,
           )
           .join('') || '<p>该分类暂无文章。</p>'
       }`,
@@ -355,7 +375,7 @@ const StyleLab = (() => {
     switch (act) {
       case 'tab':
         tab = v;
-        await loadHabits();
+        await loadTab();
         render();
         break;
       case 'scene':
@@ -410,6 +430,10 @@ const StyleLab = (() => {
           '计算方法',
           `<p>汉字逐字计，拉丁字母和数字连续串沿用原引擎分词。每个有效行是一段，只计算获准的原句。短句最多 15 个单位。</p><p>每篇先计算比例或频率，再按篇取平均。句长标准差采用总体公式。标点逐个计数，语气词等只做字面匹配。</p><p>重复表达在连续汉字中取 4–8 字片段，保留至少两篇都出现的片段，优先展示覆盖篇数多的前 12 项。</p>`,
         );
+      case 'found':
+        return reviews(found.list.find((x) => x.id === v));
+      case 'adopt':
+        return save({ action: 'adopt', template: v });
       case 'habit':
         return habit(v);
       case 'habit-method':
@@ -419,7 +443,7 @@ const StyleLab = (() => {
  <p><strong>稳定。</strong>各篇数值接近即为稳定。5 到 9 篇时不允许例外，10 篇起允许约一成文章例外。</p>
  <p><strong>因体裁而异。</strong>有两种以上体裁各达 3 篇，而且结果相差明显，就不当作整个风格的习惯。</p>
  <p><strong>多于或少于模型初稿。</strong>对比对象是你以前生成、没有使用任何规则或范例的完整初稿，每份草稿只取最近一份，不会为此调用模型。文章须几乎全部偏向同一边，差距明显，通过秩检验和多项比较校正，并且去掉任何一篇后仍然成立。</p>
- <p>这里只描述写法，不会自动变成写作规则。</p>`,
+ <p>这里只描述写法。可以写成规则的，会列在「规则与反例」的“自动发现”里，由你决定是否加入。</p>`,
         );
       case 'cross':
         return panel(
@@ -462,7 +486,7 @@ const StyleLab = (() => {
         return form(
           r ? '编辑规则' : '手工归纳',
           input('topic', '主题', r?.topic) +
-            (r?.method === 'question'
+            (r?.method === 'question' || r?.template
               ? `<p>固定观察 · ${esc(r.statement)}</p>`
               : input('statement', '观察描述', r?.statement)) +
             input('advice', '使用建议', r?.advice) +

@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { transaction } from '../db/connection';
 import { rows, string, digest, ensure, type Fields } from './common';
-import { decisions, required, revise } from './decisions';
+import { adopt, decisions, proposals, required, revise } from './decisions';
 import { getGenre } from './genres';
 import { createStyle, getStyle, memberStates } from './profiles';
 import { samplesFor } from './samples';
@@ -124,6 +124,10 @@ export function styleView(db: DatabaseSync, data: Fields) {
     return { source, samples: list(borrowed), ...describe(borrowed, focus) };
   }
   if (data.habits) return { ...habits(db, current, focus), token };
+  if (data.suggest) {
+    const drafts = nearest(references(db), current, enough.reference).list;
+    return { list: proposals(db, view, current, drafts), articles: current.length, drafts: drafts.length, limits: enough, token };
+  }
   if (data.topic)
     return {
       choices: decisions(db, p, current, genre, { topic: required(data.topic), advice: required(data.advice) })
@@ -143,6 +147,8 @@ export function styleChange(db: DatabaseSync, data: Fields) {
     const { p, all, current, view, token } = context(db, required(data.profile));
     ensure(token === data.token, '档案已变化，请刷新后重试');
     if (data.action === 'snapshot') saveSnapshot(db, p, current, view);
+    else if (data.action === 'adopt')
+      adopt(db, p, view, current, nearest(references(db), current, enough.reference).list, required(data.template));
     else if (data.action === 'restore') restore(db, p, all, view, required(data.snapshot));
     else if (data.action === 'reset')
       db.prepare('DELETE FROM style_omissions WHERE profile_id=?').run(p.id);

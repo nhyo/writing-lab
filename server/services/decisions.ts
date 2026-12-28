@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { choice, ensure, rows, string, type Fields } from './common';
 import type { Sample } from './statistics';
+import { check, suggest } from './templates';
 import { getGenre } from './genres';
 
 // An empty id stands for a draft without a style. It still has genre and global preferences.
@@ -11,6 +12,8 @@ export type Scope = (typeof scopes)[number];
 export const sourceOf = { global: '全局偏好', genre: '体裁偏好', style: '风格偏好' } as const;
 type Rule = {
   extracted: number;
+  template: string | null;
+  bound: number | null;
   rule_id: string;
   method: 'manual' | 'question';
   revision: number;
@@ -45,7 +48,8 @@ export function required(value: unknown) {
 export function history(db: DatabaseSync, p: Profile) {
   const versions = rows<Rule>(
     db,
-    `SELECT v.*,r.method,EXISTS(SELECT 1 FROM extracted_rules e WHERE e.rule_id=r.id) extracted FROM style_rules r JOIN style_rule_versions v ON v.rule_id=r.id
+    `SELECT v.*,r.method,EXISTS(SELECT 1 FROM extracted_rules e WHERE e.rule_id=r.id) extracted,
+      t.template,t.bound FROM style_rules r JOIN style_rule_versions v ON v.rule_id=r.id LEFT JOIN rule_templates t ON t.rule_id=r.id
  WHERE r.profile_id=? ORDER BY v.rowid DESC`,
     p.id,
   );
@@ -137,6 +141,13 @@ export function judge(db: DatabaseSync, rule: Rule, samples: Sample[]) {
         verdict: first.question ? 'support' : 'counter',
         reason: first.question ? '首句含问号' : '首句未见问号',
       });
+    const auto = !manual && rule.template ? check(rule.template, rule.bound!, s) : null;
+    if (auto) {
+      counts[auto.verdict]++;
+      const { verdict, reason } = auto;
+      const shown = auto.lines.map(({ segment }) => ({ segment, verdict, reason: '' }));
+      return { id: s.id, title: s.title, version: s.version, verdict, manual, reason, marks: shown };
+    }
     const conflict = new Set(marks.map((m) => m.verdict)).size > 1;
     const verdict = conflict ? 'unknown' : (marks[0]?.verdict ?? 'unknown');
     counts[verdict]++;
@@ -224,6 +235,31 @@ export function appendRule(
  FROM style_rule_evidence WHERE rule_id=? AND revision=?`,
     ).run(revision, rule.rule_id, copy);
 }
+// What the current articles suggest, judged the same way as a saved rule. Nothing is stored until the
+// author adopts it. A template that already has a rule is not proposed again, even if it was disabled.
+export function proposals(db: DatabaseSync, view: Decisions, samples: Sample[], drafts: Sample[]) {
+  return suggest(samples, drafts).flatMap((s) => {
+    if (view.rules.some((r) => r.template === s.id)) return [];
+    // Every style starts with a rule about opening questions, which covers this template.
+    const own = s.id === 'openQuestion:high' ? view.rules.find((r) => r.method === 'question') : undefined;
+    if (own && own.status !== 'candidate') return [];
+    const { counts, reviews } = judge(
+      db,
+      { ...s, rule_id: '', method: 'manual', extracted: 0, template: s.id, bound: s.limit, revision: 0, status: 'candidate', created: '' },
+      samples,
+    );
+    return [{ ...s, counts, reviews, rule: own?.rule_id ?? null }];
+  });
+}
+export function adopt(db: DatabaseSync, p: Profile, view: Decisions, samples: Sample[], drafts: Sample[], id: string) {
+  const found = proposals(db, view, samples, drafts).find((x) => x.id === id && !x.rule);
+  ensure(found, '依据已变化，请刷新后重试');
+  const rule_id = randomUUID();
+  const { topic, statement, advice, limit } = found;
+  db.prepare("INSERT INTO style_rules VALUES(?,?,'manual')").run(rule_id, p.id);
+  db.prepare('INSERT INTO rule_templates VALUES(?,?,?)').run(rule_id, id, limit);
+  appendRule(db, { rule_id, topic, statement, advice, status: 'candidate' }, 1);
+}
 export function revise(db: DatabaseSync, p: Profile, samples: Sample[], view: Decisions, data: Fields) {
   const action = data.action;
   if (action === 'preference') {
@@ -261,7 +297,7 @@ export function revise(db: DatabaseSync, p: Profile, samples: Sample[], view: De
   const next = r.revision + 1;
   if (action === 'edit') {
     const statement = required(data.statement);
-    ensure(r.method === 'manual' || statement === r.statement, '自动观察的定义固定，可另建手工归纳');
+    ensure((r.method === 'manual' && !r.template) || statement === r.statement, '自动观察的定义固定，可另建手工归纳');
     appendRule(
       db,
       {

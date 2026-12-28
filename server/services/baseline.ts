@@ -40,8 +40,7 @@ export function baseline(samples: Sample[], references: Sample[], level = 0.05) 
   const test = (skip = -1) =>
     adjust(list.map((r, i) => rankTest(r.values.filter((v) => v.sample !== samples[skip]).map((v) => v.value), other[i])));
   const all = compare ? test() : [];
-  const worst = compare ? samples.map((_, i) => test(i)).reduce((a, b) => a.map((v, i) => Math.max(v, b[i]))) : [];
-  return list.map(({ feature: f, values, middle }, i) => {
+  const rows = list.map(({ feature: f, values, middle }, i) => {
     const numbers = values.map((v) => v.value);
     const known = numbers.length >= enough.stable;
     const usual = other[i].length ? (f.flag ? other[i].reduce((a, b) => a + b, 0) / other[i].length : median(other[i])) : null;
@@ -61,8 +60,7 @@ export function baseline(samples: Sample[], references: Sample[], level = 0.05) 
         : Math.max(...parts) - Math.min(...parts) > (f.flag ? 0.6 : Math.max(2 * f.step, middle * 0.5)));
     if (mixed) direction = null;
     const large = usual !== null && (f.flag ? Math.abs(middle - usual) >= 0.5 : Math.abs(middle - usual) >= f.step);
-    // The looser limit applies after leaving one article out, since that alone weakens the test.
-    const apart = !!direction && large && all[i] <= level && worst[i] <= level * 2;
+    const apart = !!direction && large && all[i] <= level;
     return {
       feature: f,
       values,
@@ -76,5 +74,12 @@ export function baseline(samples: Sample[], references: Sample[], level = 0.05) 
       q: compare ? all[i] : null,
     };
   });
+  // Repeating the test without each article is the slow part, so it only runs when it can matter.
+  // The looser limit is needed because leaving one out weakens the test by itself.
+  for (let skip = 0; skip < samples.length && rows.some((r) => r.direction); skip++)
+    test(skip).forEach((q, i) => {
+      if (q > level * 2) rows[i].direction = null;
+    });
+  return rows;
 }
 export type Baseline = ReturnType<typeof baseline>;
