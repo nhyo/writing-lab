@@ -103,3 +103,99 @@ test('F05 建议只读，不改写分类。标题、正文和体裁变化后更�
   assert.deepEqual(suggestions(db, -1), { items: [], pending: 2 });
   assert.equal(suggestions(db).pending, 0);
 });
+const { evaluate } = require('../experiments/genre/personal.cjs');
+const { train } = require('../dist/services/similarity');
+const { remove, impact } = require('../dist/services/cleanup');
+
+test('F09 加入本人样本后覆盖率提高，首选准确率不下降，边界例子仍不误判', () => {
+  const r = evaluate();
+  for (const name of ['each3', 'each5', 'each8']) {
+    assert.ok(r[name].coverage > r.rules.coverage + 0.05, name);
+    assert.ok(r[name].precision >= r.rules.precision, name);
+  }
+  // 只认识少数体裁时，不把其他文章推过来。
+  for (const name of ['known3', 'known5']) assert.ok(r[name].precision >= r.rules.precision, name);
+  // 规则不认识的自定义体裁只进入候选，不会单凭用词成为首选。
+  assert.ok(r.custom.listed >= 15 && r.custom.clear === 0 && r.custom.wrong === 0);
+  assert.deepEqual(r.edges, []);
+});
+test('F09 样本太少不建索引，重复稿只算一篇，同文不同类不采用', () => {
+  const list = samples().filter((s) => ['camera', 'cam'].includes(s.group) || s.id.startsWith('cam-') || s.id.startsWith('map-'));
+  const of = (s, genre) => ({ id: s.id, genre, title: s.title, body: s.body });
+  const [a, b, c, d, e, f] = list;
+  const three = [of(a, 'x'), of(b, 'x'), of(c, 'y'), of(d, 'y'), of(e, 'z'), of(f, 'z')];
+  assert.equal(train([]), null);
+  assert.equal(train(three.slice(0, 4)), null);
+  assert.equal(train(three).size, 6);
+  // z 的第二篇换成第一篇的副本后，这一类只剩一篇。
+  assert.equal(train([...three.slice(0, 5), { ...of(e, 'z'), id: 'copy', body: e.body + '\n\n' }]), null);
+  assert.equal(train([...three, { ...of(a, 'y'), id: 'clash' }]), null);
+  // 待判断文章的副本不作为依据。
+  assert.ok(!train(three).score(a.title, a.body).some((m) => m.nearest.includes(a.id)));
+});
+test('F09 只学习作者确认过的文章，撤销、停用、排除、删除后立即失效，身份之间互不可见', (t) => {
+  const open = () => {
+    const dir = fs.mkdtempSync(path.resolve('private/personal-test-'));
+    const docs = new Documents(openStore(dir));
+    t.after(() => {
+      docs.db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+    return docs;
+  };
+  const docs = open(),
+    { db } = docs;
+  const by = (label, n) => samples().filter((s) => s.accept[0] === label).slice(0, n);
+  // 「阅读清单」是自定义体裁，借用读书笔记的样本，规则不认识它。
+  const custom = changeGenre(db, { action: 'create', name: '阅读清单' }).id;
+  const kept = [];
+  const add = (s, genreId) => kept.push({ ...docs.import({ title: s.title, body: s.body, genreId }), genreId });
+  for (const s of by('读书笔记', 2)) add(s, custom);
+  for (const s of by('书信邮件', 2)) add(s, 'genre-letter');
+  const target = samples().filter((s) => s.accept[0] === '读书笔记')[4];
+  const waiting = docs.import({ title: target.title, body: target.body }).id;
+  const find = (store = docs, id = waiting) => suggestions(store.db).items.find((x) => x.id === id);
+  const learnt = () => JSON.stringify(find().candidates).includes('本人样本');
+  const method = () => db.prepare('SELECT method FROM genre_suggestions WHERE document_id=?').get(waiting).method;
+  assert.equal(learnt(), false);
+  assert.equal(method(), classifierVersion);
+  for (const s of by('实验报告', 2)) add(s, 'genre-lab');
+  assert.equal(learnt(), true);
+  assert.ok(method().startsWith(classifierVersion + '+'));
+  const mine = find().candidates.find((c) => c.genreId === custom);
+  const text = mine.evidence.find((e) => e.kind === '本人样本').text;
+  assert.ok(kept.slice(0, 2).some((d) => text.includes('《' + docs.detail(d.id).doc.title + '》')));
+  // 只保存文章编号，标题在显示时读取。
+  const raw = () => db.prepare('SELECT candidates FROM genre_suggestions WHERE document_id=?').get(waiting).candidates;
+  assert.ok(!kept.some((d) => raw().includes(docs.detail(d.id).doc.title)));
+  assert.equal(docs.detail(waiting).doc.genre_id, null);
+
+  const last = kept.at(-1);
+  const revision = (id) => docs.detail(id).doc.revision;
+  const set = (id, genreId, more) => docs.classify({ items: [{ id, revision: revision(id), genreId, ...more }] });
+  // 误改后撤销。
+  const [{ previous }] = Object.values(set(last.id, null)).flat();
+  assert.equal(learnt(), false);
+  set(last.id, previous.genreId, { undo: true, basis: previous.basis });
+  assert.equal(learnt(), true);
+  for (const enabled of [false, true]) {
+    docs.change(last.id, { action: 'enable', enabled, revision: revision(last.id) });
+    assert.equal(learnt(), enabled);
+  }
+  // 作者把整篇排除在风格分析之外，这里也不再使用。
+  for (const excluded of [true, false]) {
+    docs.change(last.id, { action: 'exclude', purpose: 'style', excluded, revision: revision(last.id) });
+    assert.equal(learnt(), !excluded);
+  }
+  // 旧版本带来的分类不算作者确认。
+  db.prepare("UPDATE documents SET genre_basis='legacy' WHERE id=?").run(last.id);
+  assert.equal(learnt(), false);
+  db.prepare("UPDATE documents SET genre_basis='user' WHERE id=?").run(last.id);
+  assert.equal(learnt(), true);
+  remove(docs, last.id, impact(docs, last.id).key);
+  assert.equal(learnt(), false);
+  // 另一个身份没有任何样本。
+  const other = open();
+  const same = other.import({ title: target.title, body: target.body }).id;
+  assert.ok(!JSON.stringify(find(other, same)).includes('本人样本'));
+});

@@ -11,12 +11,16 @@ export type Evidence = {
   text: string;
   points: number;
   spans: [number, number][];
+  // Confirmed articles behind this reason, by id. Titles are looked up when shown.
+  samples?: string[];
 };
 export type Candidate = { genre: string; score: number; evidence: Evidence[] };
 export type Outcome = {
   // clear: one candidate stands out. close: several are near. weak: not enough evidence.
   state: 'clear' | 'close' | 'weak';
   candidates: Candidate[];
+  // Too little text for any method.
+  short?: boolean;
 };
 type Hit = { text: string; where: string; span?: [number, number] };
 // `alone` replaces the group's `one` for cues that say little by themselves.
@@ -366,11 +370,11 @@ export function classify(title: string, original: string): Outcome {
   const han = (original.match(/\p{Script=Han}/gu) ?? []).length;
   // Distinct characters, so repeating one word does not look like an article.
   const variety = new Set(original.match(/\p{Script=Han}/gu)).size;
-  if (han < 24 || variety < 16) return { state: 'weak', candidates: [] };
+  if (han < 24 || variety < 16) return { state: 'weak', candidates: [], short: true };
   const p = prepare(title, original);
   const place = ([a, b]: [number, number]): [number, number] =>
     a < p.limit ? [a, b] : [a + p.shift, b + p.shift];
-  const candidates = rules
+  const found = rules
     .map((rule): Candidate => {
       const evidence: Evidence[] = [];
       for (const g of rule.groups) {
@@ -401,8 +405,11 @@ export function classify(title: string, original: string): Outcome {
         evidence: evidence.sort((a, b) => Math.abs(b.points) - Math.abs(a.points)),
       };
     })
-    .filter((c) => c.score >= 1)
-    .sort((a, b) => b.score - a.score || a.genre.localeCompare(b.genre));
+    .filter((c) => c.score >= 1);
+  return settle(found);
+}
+export function settle(all: Candidate[]): Outcome {
+  const candidates = [...all].sort((a, b) => b.score - a.score || a.genre.localeCompare(b.genre));
   const [best, next] = candidates;
   const state = !best || best.score < threshold ? 'weak' : best.score - (next?.score ?? 0) < margin ? 'close' : 'clear';
   return { state, candidates: candidates.slice(0, 4) };

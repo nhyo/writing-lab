@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { rmSync } from 'node:fs';
 import { transaction } from '../db/connection';
 import { Documents } from './documents';
+import { forget } from './suggestions';
 import { rows, getDoc, ensure, digest } from './common';
 
 export function pending(docs: Documents) {
@@ -161,6 +162,7 @@ export function remove(docs: Documents, id: string, key: string) {
       id,
     );
     db.prepare('DELETE FROM documents WHERE id=?').run(id);
+    forget(db);
     const dropOrphan =
       db.prepare(`DELETE FROM style_rules WHERE id=? AND id IN (SELECT rule_id FROM extracted_rules)
       AND NOT EXISTS (SELECT 1 FROM style_rule_evidence e WHERE e.rule_id=style_rules.id)`);
