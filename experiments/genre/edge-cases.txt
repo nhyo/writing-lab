@@ -1,0 +1,53 @@
+=== edge-experiment-metaphor | 边界 | edge | 散文随笔,未分类 | 
+我偶尔觉得人生像一场实验。
+=== edge-report-word | 边界 | edge | 散文随笔,个人日记,未分类 | 
+天气预报告诉我们今天会下雨，我还是没有带伞。
+=== edge-short | 边界 | edge | 未分类 | 
+好的，收到。
+=== edge-code-then-experiment | 边界 | edge | 技术笔记 | 修复登录超时
+报错信息是 `ETIMEDOUT`，只在内网出现。
+
+```js
+const client = createClient({ timeout: 5000 });
+```
+
+修复步骤：先确认代理设置，再把超时改成 15 秒，最后重启服务。
+
+顺便一提，这个问题是做实验时偶然发现的。
+=== edge-diary-with-quote | 边界 | edge | 个人日记,读书笔记,未分类 | 
+5 月 9 日
+
+今天在图书馆待了一天，把那本小说看到第八章。
+
+> 她把信折好，放回原处。
+
+看完有点难过。回来的路上买了草莓，吃完好多了。
+=== edge-filename-date | 边界 | edge | 技术笔记,未分类 | 2024-03-01
+配置文件的缩进必须使用空格，混用制表符会导致解析失败。
+=== edge-first-person | 边界 | edge | 观点评论,散文随笔,未分类 | 
+我认为城市需要更多长椅。长椅不需要理由，坐下的人才需要。
+=== edge-quoted-report | 边界 | edge | 散文随笔,个人日记,未分类 | 
+> 实验目的：测量误差。实验步骤：重复十次。实验结论：误差较小。
+
+翻到中学时抄的这一页，字写得真丑。那时候我坐在最后一排，窗外有一棵歪脖子树。
+=== edge-code-comment-report | 边界 | edge | 技术笔记,未分类 | 
+```python
+# 实验目的 实验步骤 实验结果 结论 摘要 关键词
+print("hello")
+```
+这段代码只是用来测试注释里的中文能否正常显示。
+=== edge-repeat | 边界 | edge | 未分类 | 
+实验实验实验实验实验实验实验实验实验实验实验实验实验实验实验实验
+=== edge-list-only | 边界 | edge | 未分类 | 
+牛奶
+鸡蛋
+洗衣液
+电池
+=== edge-letter-in-essay | 边界 | edge | 散文随笔,未分类 | 没有寄出的信
+抽屉里有一封信，开头写着“尊敬的编辑”，后面就没有了。
+
+我不记得那年想投什么稿，只记得桌上的台灯很暗，飞虫绕着灯罩转。人年轻的时候，总有很多只写了开头的东西。
+=== edge-english | 边界 | edge | 未分类 | 
+This is a short note about an experiment and an API report.
+=== edge-numbers | 边界 | edge | 未分类 | 
+12 34 56 78 90

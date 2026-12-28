@@ -1,0 +1,205 @@
+{
+ "samples": {
+  "samples.txt": "5d7e2f843dd0c07138ca1b1ec7b81bded652695778724f1641c2f98291f3b9b8",
+  "edge-cases.txt": "1e01b886cbdc3d03888cffaa7556f3967a219d61e6881b944f619ef5ea5861b1"
+ },
+ "outputs": {
+  "cam-essay": "待分类",
+  "cam-tech": "待分类",
+  "cam-lab": "课程报告",
+  "cam-diary": "待分类",
+  "cam-read": "待分类",
+  "cam-opinion": "待分类",
+  "cam-paper": "待分类",
+  "cam-project": "待分类",
+  "cam-apply": "正式邮件",
+  "cam-letter": "待分类",
+  "map-essay": "待分类",
+  "map-tech": "技术随笔",
+  "map-lab": "课程报告",
+  "map-diary": "待分类",
+  "map-read": "待分类",
+  "map-opinion": "待分类",
+  "map-paper": "课程报告",
+  "map-project": "待分类",
+  "map-apply": "技术随笔",
+  "map-letter": "技术随笔",
+  "run-essay": "待分类",
+  "run-tech": "待分类",
+  "run-lab": "待分类",
+  "run-diary": "待分类",
+  "run-read": "待分类",
+  "run-opinion": "待分类",
+  "run-paper": "待分类",
+  "run-project": "待分类",
+  "run-apply": "待分类",
+  "run-letter": "待分类",
+  "rain-essay": "待分类",
+  "rain-tech": "技术随笔",
+  "rain-lab": "课程报告",
+  "rain-diary": "待分类",
+  "rain-read": "待分类",
+  "rain-opinion": "待分类",
+  "rain-paper": "课程报告",
+  "rain-project": "待分类",
+  "rain-apply": "待分类",
+  "rain-letter": "待分类",
+  "cat-essay": "待分类",
+  "cat-tech": "待分类",
+  "cat-lab": "待分类",
+  "cat-diary": "待分类",
+  "cat-read": "待分类",
+  "cat-opinion": "待分类",
+  "cat-paper": "待分类",
+  "cat-project": "待分类",
+  "cat-apply": "待分类",
+  "cat-letter": "待分类",
+  "bread-essay": "待分类",
+  "bread-tech": "待分类",
+  "bread-lab": "课程报告",
+  "bread-diary": "待分类",
+  "bread-read": "待分类",
+  "bread-opinion": "待分类",
+  "bread-paper": "待分类",
+  "bread-project": "待分类",
+  "bread-apply": "待分类",
+  "bread-letter": "待分类",
+  "edge-experiment-metaphor": "课程报告",
+  "edge-report-word": "课程报告",
+  "edge-short": "待分类",
+  "edge-code-then-experiment": "课程报告",
+  "edge-diary-with-quote": "待分类",
+  "edge-filename-date": "待分类",
+  "edge-first-person": "待分类",
+  "edge-quoted-report": "课程报告",
+  "edge-code-comment-report": "课程报告",
+  "edge-repeat": "课程报告",
+  "edge-list-only": "待分类",
+  "edge-letter-in-essay": "正式邮件",
+  "edge-english": "技术随笔",
+  "edge-numbers": "待分类"
+ },
+ "dev": {
+  "size": 30,
+  "coverage": 0.23333333333333334,
+  "precision": 0.42857142857142855,
+  "accuracy": 0.1,
+  "top3": 0.1,
+  "macroF1": 0.1,
+  "recall": {
+   "散文随笔": 0,
+   "技术笔记": 0.3333333333333333,
+   "实验报告": 0.6666666666666666,
+   "个人日记": 0,
+   "读书笔记": 0,
+   "观点评论": 0,
+   "学术论文": 0,
+   "项目总结": 0,
+   "申请文书": 0,
+   "书信邮件": 0
+  },
+  "confusion": {
+   "散文随笔": {
+    "无建议": 3
+   },
+   "技术笔记": {
+    "无建议": 2,
+    "技术笔记": 1
+   },
+   "实验报告": {
+    "实验报告": 2,
+    "无建议": 1
+   },
+   "个人日记": {
+    "无建议": 3
+   },
+   "读书笔记": {
+    "无建议": 3
+   },
+   "观点评论": {
+    "无建议": 3
+   },
+   "学术论文": {
+    "无建议": 2,
+    "实验报告": 1
+   },
+   "项目总结": {
+    "无建议": 3
+   },
+   "申请文书": {
+    "书信邮件": 1,
+    "技术笔记": 1,
+    "无建议": 1
+   },
+   "书信邮件": {
+    "无建议": 2,
+    "技术笔记": 1
+   }
+  }
+ },
+ "test": {
+  "size": 30,
+  "coverage": 0.13333333333333333,
+  "precision": 0.75,
+  "accuracy": 0.1,
+  "top3": 0.1,
+  "macroF1": 0.11666666666666665,
+  "recall": {
+   "散文随笔": 0,
+   "技术笔记": 0.3333333333333333,
+   "实验报告": 0.6666666666666666,
+   "个人日记": 0,
+   "读书笔记": 0,
+   "观点评论": 0,
+   "学术论文": 0,
+   "项目总结": 0,
+   "申请文书": 0,
+   "书信邮件": 0
+  },
+  "confusion": {
+   "散文随笔": {
+    "无建议": 3
+   },
+   "技术笔记": {
+    "技术笔记": 1,
+    "无建议": 2
+   },
+   "实验报告": {
+    "实验报告": 2,
+    "无建议": 1
+   },
+   "个人日记": {
+    "无建议": 3
+   },
+   "读书笔记": {
+    "无建议": 3
+   },
+   "观点评论": {
+    "无建议": 3
+   },
+   "学术论文": {
+    "实验报告": 1,
+    "无建议": 2
+   },
+   "项目总结": {
+    "无建议": 3
+   },
+   "申请文书": {
+    "无建议": 3
+   },
+   "书信邮件": {
+    "无建议": 3
+   }
+  }
+ },
+ "edgeErrors": [
+  "edge-experiment-metaphor",
+  "edge-report-word",
+  "edge-code-then-experiment",
+  "edge-quoted-report",
+  "edge-code-comment-report",
+  "edge-repeat",
+  "edge-letter-in-essay",
+  "edge-english"
+ ]
+}
