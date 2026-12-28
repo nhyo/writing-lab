@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { transaction } from '../db/connection';
-import { ensure, fields, string, digest, InputError, type Fields } from './common';
-import { currentDraft, commitDraft, revisionView } from './revisions';
+import { ensure, fields, string, digest, InputError, one, type Fields } from './common';
+import { currentDraft, commitDraft } from './revisions';
 import { slotsFor } from './locks';
 import { task } from './tasks';
 import { maxInput } from './manifest';
@@ -16,6 +16,7 @@ type Ticket = {
   expires: number;
   pending?: AbortController;
   edits?: Map<string, string>;
+  timer: NodeJS.Timeout;
 };
 
 export class ModelRevisions {
@@ -30,12 +31,26 @@ export class ModelRevisions {
     );
   }
   close() {
-    for (const t of this.tickets.values()) t.pending?.abort();
+    for (const t of this.tickets.values()) {
+      clearTimeout(t.timer);
+      t.pending?.abort();
+    }
     this.tickets.clear();
+  }
+  forget(id: string) {
+    for (const [key, t] of this.tickets) if (t.id === id) this.cancel(key);
+  }
+  private drop(key: string, t: Ticket) {
+    clearTimeout(t.timer);
+    this.tickets.delete(key);
   }
   plan(id: string, data: Fields) {
     const { base } = currentDraft(this.docs, id, data);
-    const { run } = revisionView(this.docs, id);
+    const run = one<{ task_id: string }>(
+      this.docs.db,
+      'SELECT task_id FROM writing_runs r JOIN document_versions v ON r.output=v.id WHERE v.document_id=?',
+      id,
+    );
     const t = task(this.docs.db, run.task_id);
     ensure(
       t.card.assistance === 'draft' || t.card.assistance === 'both',
@@ -104,6 +119,7 @@ export class ModelRevisions {
       },
       hash,
       expires: Date.now() + 600000,
+      timer: setTimeout(() => this.cancel(ticket), 600000).unref(),
     });
     return {
       ticket,
@@ -121,11 +137,12 @@ export class ModelRevisions {
   }
   cancel(key: string) {
     const t = this.tickets.get(key);
-    this.tickets.delete(key);
-    t?.pending?.abort();
+    if (!t) return { ok: true };
+    this.drop(key, t);
+    t.pending?.abort();
     this.docs.db
       .prepare("UPDATE revision_runs SET state=? WHERE id=? AND state IN ('running','pending')")
-      .run(t && t.expires < Date.now() ? 'expired' : 'cancelled', key);
+      .run(t.expires <= Date.now() ? 'expired' : 'cancelled', key);
     return { ok: true };
   }
   async send(input: Fields) {
@@ -170,7 +187,7 @@ export class ModelRevisions {
         edits: slots.map((s) => ({ id: s.id, before: s.text, after: edits.get(s.id) })),
       };
     } catch (e) {
-      this.tickets.delete(key);
+      this.drop(key, t);
       db.prepare("UPDATE revision_runs SET state='failed' WHERE id=? AND state='running'").run(key);
       throw new InputError(
         signal.aborted
@@ -211,7 +228,7 @@ export class ModelRevisions {
         );
       return saved;
     });
-    this.tickets.delete(key);
+    this.drop(key, t);
     return result;
   }
 }

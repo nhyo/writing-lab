@@ -1,7 +1,7 @@
 import { transaction } from '../db/connection';
 import { choice, ensure, getDoc, getVersion, one, rows, string, type Fields } from './common';
 import type { Documents } from './documents';
-import { assemble, locksFor, setLock, slotsFor } from './locks';
+import { assemble, boundaries, locksFor, setLock, slotsFor } from './locks';
 import { fromTextarea } from './changes';
 import { editsFor, recordEdits } from './feedback';
 
@@ -34,7 +34,15 @@ export function revisionView(docs: Documents, id: string, version?: string) {
     'SELECT r.id,r.task_id,r.output FROM writing_runs r JOIN document_versions v ON r.output=v.id WHERE v.document_id=?',
     id,
   );
-  return { doc, version: v, versions, run, locks: locksFor(docs, v), edits: editsFor(docs, v) };
+  const calls = rows<{ usage: string | null }>(
+    docs.db,
+    `SELECT b.number AS base,o.number AS output,r.provider,r.model,r.returned_model,r.usage,r.state,r.created,
+    (SELECT COUNT(*) FROM revision_proposals p WHERE p.run_id=r.id AND p.accepted=1) accepted
+    FROM revision_runs r JOIN document_versions b ON b.id=r.base LEFT JOIN document_versions o ON o.id=r.output
+    WHERE b.document_id=? ORDER BY r.rowid DESC`,
+    id,
+  ).map((r) => ({ ...r, usage: r.usage ? JSON.parse(r.usage) : null }));
+  return { doc, version: v, versions, run, locks: locksFor(docs, v), edits: editsFor(docs, v), calls };
 }
 
 export function reviseDraft(docs: Documents, id: string, data: Fields) {
@@ -56,11 +64,20 @@ export function commitDraft(
   if (prior) ensure(prior.document_id === id && prior.id !== base.id, '请选择本篇的其他版本');
   const locks = patch?.locks ?? locksFor(docs, base);
   let body = prior?.body ?? patch?.body ?? data.body;
-  if (!patch && locks.length)
+  if (!patch && locks.length) {
+    const points = prior && boundaries(prior.body);
     ensure(
-      prior && locks.every((l) => prior.body.slice(l.start, l.end) === base.body.slice(l.start, l.end)),
+      prior &&
+        points &&
+        locks.every(
+          (l) =>
+            points.has(l.start) &&
+            points.has(l.end) &&
+            prior.body.slice(l.start, l.end) === base.body.slice(l.start, l.end),
+        ),
       '请先解锁，或使用选区修改',
     );
+  }
   if (action === 'edit' && data.textarea && typeof body === 'string') {
     ensure(body.length <= 100000);
     body = fromTextarea(base.body, body);

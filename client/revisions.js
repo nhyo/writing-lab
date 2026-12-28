@@ -8,6 +8,7 @@ const Revisions = (() => {
       versions,
       locks,
       edits,
+      calls,
       run: source,
     } = await api(path + (version ? '?version=' + version : ''));
     const current = doc.current_id === v.id;
@@ -23,7 +24,13 @@ const Revisions = (() => {
             ? ' · 恢复自 v' + versions.find((y) => y.id === x.restored_from).number
             : '') +
           '　' +
-          new Date(x.created_at.replace(' ', 'T') + 'Z').toLocaleString('zh-CN', { hour12: false }),
+          new Date(x.created_at.replace(' ', 'T') + 'Z').toLocaleString('zh-CN', {
+            month: 'numeric',
+            day: 'numeric',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+          }),
       ]),
     );
     panel(
@@ -96,6 +103,30 @@ const Revisions = (() => {
       pasted = true;
     });
     showFeedback({ doc, edits, current, path, version: v.id, reopen: () => open(id, v.id) });
+    if (calls.length) {
+      const states = {
+        running: '等待响应',
+        failed: '失败',
+        cancelled: '已取消或拒绝',
+        pending: '待采纳',
+        applied: '已采纳',
+        expired: '过期',
+        interrupted: '中断',
+      };
+      $('rev-work').insertAdjacentHTML(
+        'beforeend',
+        `<details id="rev-calls"><summary>本篇局部请求 · ${calls.length} 次</summary>
+        ${calls
+          .map(
+            (
+              c,
+            ) => `<div class="piece"><div class="spread">${tag(states[c.state])}<small>${esc(c.created)} UTC</small></div>
+        <p>第 ${c.base} 版${c.output ? ' → 第 ' + c.output + ' 版 · 采纳 ' + c.accepted + ' 处' : ''}　${esc(c.provider)} · ${esc(c.returned_model || c.model)}</p>
+        <small>输入 / 输出 token　${c.usage?.input ?? '未知'} / ${c.usage?.output ?? '未知'}</small></div>`,
+          )
+          .join('')}</details>`,
+      );
+    }
     if (versions.length > 1) {
       tools.innerHTML = '<button type="button" id="rev-compare">比较版本</button>';
       $('rev-compare').onclick = () => {
@@ -118,13 +149,19 @@ const Revisions = (() => {
             }
             const { coarse, pieces } = await api(path + '/diff', { from, to });
             if (!$('rev-delta')) return;
+            const column = (kind, el, label) =>
+              `<section><strong>${label}</strong><div class="prose">${pieces
+                .map((p) =>
+                  p.kind === 'same'
+                    ? esc(p.text)
+                    : p.kind === kind
+                      ? `<${el} class="${p.move ? 'moved' : ''}">${esc(p.text)}</${el}>`
+                      : '',
+                )
+                .join('')}</div></section>`;
             $('rev-delta').innerHTML =
-              `<small>删除有划线 · 绿色为新增 · 蓝色为可能移动${coarse ? ' · 长文按段展示' : ''}</small><div class="prose">${pieces
-                .map((p) => {
-                  const el = { same: 'span', add: 'ins', remove: 'del' }[p.kind];
-                  return `<${el} class="${p.move ? 'moved' : ''}">${esc(p.text)}</${el}>`;
-                })
-                .join('')}</div>`;
+              `<small>删除有划线 · 绿色为新增 · 蓝色为可能移动${coarse ? ' · 长文按段展示' : ''}</small>
+              <div class="grid">${column('remove', 'del', '修改前')}${column('add', 'ins', '修改后')}</div>`;
           });
         $('rev-diff').onchange = compare;
         compare();

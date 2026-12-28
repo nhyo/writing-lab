@@ -300,13 +300,10 @@ const Writer = (() => {
     await refresh();
     message(error?.message || result.summary);
   }
-  async function inspect(id, download) {
-    const first = id.endsWith('|first');
-    if (first) id = id.split('|')[0];
+  async function inspect(value, download) {
+    const [id, version] = value.split('|');
     const current = result(history.find((r) => r.id === id));
-    const item = await api(
-      'writing/' + id + '/review' + (first ? '' : '?version=' + current.current_id),
-    );
+    const item = await api('writing/' + id + '/review?version=' + (version || current.current_id));
     if (download) {
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([item.body], { type: 'text/plain;charset=utf-8' }));

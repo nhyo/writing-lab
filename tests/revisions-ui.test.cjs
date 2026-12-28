@@ -86,7 +86,13 @@ test('Chrome 修订历史、局部锁句、比较与恢复、窄屏', async (t) 
   await see('已撤回');
   await click('比较版本');
   await p.locator('#rev-delta ins').first().waitFor();
+  assert.deepEqual(await p.locator('#rev-delta .prose').allTextContents(), [
+    original.replace('\r', ''),
+    await text.inputValue(),
+  ]);
   await shot('rev-desktop');
+  if (process.env.LAB_SCREENSHOTS)
+    await p.locator('#rev-diff').screenshot({ path: 'private/revision-example.png' });
   await p.setViewportSize({ width: 360, height: 780 });
   await shot('rev-narrow');
   await p.locator('#rev-work [name=version]').selectOption({ index: 1 });
@@ -114,6 +120,8 @@ test('Chrome 修订历史、局部锁句、比较与恢复、窄屏', async (t) 
   await see('已保存到本机 · 第 4 版');
   assert.ok((await text.inputValue()).endsWith('我打开了实验记录。'));
   assert.equal(sent.length, 1);
+  await p.locator('#rev-calls summary').click();
+  await see('第 3 版 → 第 4 版');
   await click('关闭');
   await click('导入成稿');
   await p.getByLabel('完整正文').fill('另一个试验。');
@@ -126,6 +134,8 @@ test('Chrome 修订历史、局部锁句、比较与恢复、窄屏', async (t) 
   await shot('blind-narrow');
   await click('提交并揭晓');
   await see('探索性对照');
+  await click('核对参评版本');
+  await p.locator('dialog h2').getByText('核对成稿').waitFor();
   await click('关闭');
   await click('关键句补写');
   await p.getByLabel('关键句和空缺').fill('原来如此。 【补写】到这里就结束了。');

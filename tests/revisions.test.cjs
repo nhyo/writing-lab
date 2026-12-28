@@ -77,6 +77,36 @@ test('R01 历史稿追加、过期写入、恢复、跨文章隔离和重启', (
     reopened.db.close();
   }
 });
+test('R10 恢复不能越过字素边界，历史稿不会继承报告资格', (t) => {
+  const { docs, id, version, save, view } = setup(t, 'e\u0301原文。');
+  docs.setReport(id, { revision: view().doc.revision, version, gptzero: 'Human', turnitin: '' });
+  assert.equal(docs.detail(id).report.passed, 1);
+  save({ action: 'edit', body: 'e正文。' });
+  assert.equal(docs.detail(id).report, undefined);
+  save({ action: 'lock', start: 0, end: 1 });
+  assert.throws(() => save({ action: 'restore', version }), /解锁/);
+  assert.equal(view().version.body, 'e正文。');
+});
+test('R10 局部调用用量、待采纳版本、删除影响和过期授权', async (t) => {
+  const { db, docs, writing, provider, id, stamp, view } = setup(t, '第一句。第二句。');
+  const m = writing.revisions;
+  provider.complete = async () => ({
+    content: '{"edits":[{"id":"E1","text":"新句。"}]}',
+    usage: { input: 100, output: 12 },
+    model: 'real-name',
+  });
+  const p = m.preview(id, { ...stamp(), start: 0, end: 4, instruction: '缩写' });
+  const stale = impact(docs, id).key;
+  await m.send({ ticket: p.ticket, confirm: true });
+  assert.throws(() => remove(docs, id, stale), /变化/);
+  assert.equal(view().calls[0].usage.output, 12);
+  assert.equal(impact(docs, id).revisions, 1);
+  remove(docs, id, impact(docs, id).key);
+  m.forget(id);
+  assert.throws(() => m.apply({ ticket: p.ticket, accepted: ['E1'] }), /失效/);
+  for (const table of ['revision_runs', 'revision_proposals'])
+    assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get().n, 0);
+});
 test('R09 确认每次采样、能力分流、参数指纹与关键句保护', async (t) => {
   const { provider, db, docs, card, writing, sent } = setup(t);
   const query = { task: card.id, revision: 1, purpose: 'draft', keys: [] };
@@ -134,6 +164,7 @@ test('R08 盲评位置固定、首稿冻结、揭晓一次、删除联动', (t) 
   manual('另一份初稿');
   const [a, b] = writing.history(card.id).map((x) => x.id);
   const p = startPair(db, { a, b });
+  assert.equal(impact(docs, id).pairs, 1);
   assert.deepEqual(Object.keys(p.arms[0]), ['body']);
   save({ action: 'edit', body: '后来的改稿' });
   assert.deepEqual(startPair(db, { a: b, b: a }), p);
@@ -144,11 +175,14 @@ test('R08 盲评位置固定、首稿冻结、揭晓一次、删除联动', (t) 
     notes: '风格有差距',
     arms: [arm, { ...arm, complete: false }],
   };
+  const pending = impact(docs, id).key;
   const done = finishPair(db, form);
+  assert.throws(() => remove(docs, id, pending), /变化/);
   assert.equal(done.strict, false);
   assert.equal(done.result.arms[1].burden, null);
   assert.deepEqual(startPair(db, { id: p.id }), done);
   assert.equal(burden('甲👩🏽‍💻', '甲乙'), 50);
+  assert.equal(burden(original, original.replaceAll('\r', '')), 0);
   assert.throws(() => finishPair(db, form));
   remove(docs, id, impact(docs, id).key);
   assert.equal(pairsFor(db, card.id).length, 0);

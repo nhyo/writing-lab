@@ -100,11 +100,14 @@ test('S04–05 12 篇的支持、反例、首句缺失、矛盾和版本', (t) =
   assert.throws(() => write({ action: 'status', rule, status: 'disabled', token: first.token }), /刷新/);
   write({ action: 'create', topic: '结构', advice: '交代经过', statement: '以经历开篇' });
   const manual = show().rules.find((x) => x.method === 'manual').rule_id;
+  // Equal titles are sorted by UUID. Two of the twelve samples have an excluded opening.
+  const target = read().find((sample) => sample.obs.length === 2);
+  assert.ok(target);
   const mark = (i, verdict) =>
     write({
       action: 'evidence',
       rule: manual,
-      segment: read()[0].obs[i].segment,
+      segment: target.obs[i].segment,
       verdict,
       reason: '作者复核',
     });
@@ -112,7 +115,7 @@ test('S04–05 12 篇的支持、反例、首句缺失、矛盾和版本', (t) =
   mark(1, 'counter');
   const latest = () => show().rules.find((x) => x.rule_id === manual);
   assert.equal(latest().counts.unknown, 12);
-  assert.equal(latest().reviews[0].marks.length, 2);
+  assert.equal(latest().reviews.find((review) => review.id === target.id).marks.length, 2);
   assert.throws(() => write({ action: 'status', rule: manual, status: 'confirmed' }), /支持/);
   mark(1, 'clear');
   assert.equal(latest().counts.support, 1);

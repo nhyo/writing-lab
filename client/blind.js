@@ -112,7 +112,7 @@ const Blind = (() => {
      return `<section><h3>${i ? '右' : '左'}稿 · ${methods[a.condition]}</h3><p>${esc(a.model || '手动导入')} · 输入 / 输出 token　${a.usage?.input ?? '未知'} / ${a.usage?.output ?? '未知'}</p>
  <p>${r.complete ? '完成' : '未完成'} · ${(r.ms / 1000).toFixed(1)} 秒 · ${r.actions} 次输入 · 每百字修改 ${r.burden ?? '未测'} · 事实错误 ${r.errors}</p>
  <details><summary>原稿及参数</summary><div class="prose">${esc(a.body)}</div><small>${esc(JSON.stringify(a.settings))}</small></details>
- <div class="prose">${esc(r.text)}</div>${button('write-review', '核对原始首稿', a.run + '|first')}</section>`;
+ <div class="prose">${esc(r.text)}</div>${button('write-review', '核对参评版本', a.run + '|' + a.version)}</section>`;
    })
    .join('')}</div>`,
     );

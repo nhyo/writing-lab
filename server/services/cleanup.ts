@@ -78,6 +78,18 @@ export function impact(docs: Documents, id: string) {
       UNION SELECT w.run_id FROM writing_statistics w JOIN style_profile_sources p USING(job_id) WHERE p.document_id=? ORDER BY run_id`,
     )
     .all(id, id);
+  const pairs = db
+    .prepare(
+      `SELECT DISTINCT p.id,p.revealed FROM experiment_pairs p JOIN document_versions v
+    ON v.id IN (p.first_version,p.second_version) WHERE v.document_id=? ORDER BY p.id`,
+    )
+    .all(id);
+  const revisions = db
+    .prepare(
+      `SELECT r.id,r.state FROM revision_runs r JOIN document_versions v
+    ON r.base=v.id WHERE v.document_id=? ORDER BY r.id`,
+    )
+    .all(id);
   const key = digest(
     JSON.stringify([
       doc.revision,
@@ -91,6 +103,8 @@ export function impact(docs: Documents, id: string) {
       checks,
       reports,
       runs,
+      pairs,
+      revisions,
     ]),
   );
   return {
@@ -100,6 +114,8 @@ export function impact(docs: Documents, id: string) {
       .prepare('SELECT substr(body,1,70) AS preview FROM document_versions WHERE id=?')
       .get(doc.current_id)?.preview,
     runs: runs.length,
+    pairs: pairs.length,
+    revisions: revisions.length,
     checks: checks.length,
     reports: reports.length,
     versions: versions.length,

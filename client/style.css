@@ -43,9 +43,23 @@ dialog:has(#rev-work) {
   min-width: 0;
   white-space: pre-wrap;
 }
+#rev-delta section {
+  min-width: 0;
+  background: white;
+  border-radius: 8px;
+  padding: 12px;
+  margin-top: 8px;
+}
 #rev-delta .prose {
   max-height: 38vh;
+  margin: 6px 0 0;
   overflow: auto;
+}
+#rev-export[open] {
+  flex-basis: 100%;
+}
+#rev-work .piece {
+  overflow-wrap: anywhere;
 }
 #rev-delta ins {
   background: #c9f3dd;

@@ -157,9 +157,11 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
   route('GET', '/api/documents/:id/impact', ({ docs }, req) => impact(docs, id(req)));
   route('POST', '/api/documents', ({ docs }, req) => docs.import(fields(req.body)));
   route('POST', '/api/documents/:id', ({ docs }, req) => docs.change(id(req), fields(req.body)));
-  route('DELETE', '/api/documents/:id', ({ docs }, req) =>
-    remove(docs, id(req), string(fields(req.body).key)),
-  );
+  route('DELETE', '/api/documents/:id', ({ docs, writing }, req) => {
+    const removed = remove(docs, id(req), string(fields(req.body).key));
+    writing.revisions.forget(id(req));
+    return removed;
+  });
   route('POST', '/api/materials', ({ materials }, req) => materials.save(fields(req.body)));
   route('DELETE', '/api/materials/:id', ({ materials }, req) => materials.remove(id(req)));
   route('POST', '/api/experiments', ({ docs }, req) => importLegacy(docs, fields(req.body)));

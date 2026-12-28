@@ -4,7 +4,7 @@ import { fromTextarea } from './changes';
 export type Range = { start: number; end: number };
 export const locksFor = (docs: Documents, v: Version) =>
   rows<Range>(docs.db, 'SELECT start,end FROM locked_ranges WHERE version_id=? ORDER BY start', v.id);
-function boundaries(body: string) {
+export function boundaries(body: string) {
   const points = new Set([body.length]);
   for (const s of new Intl.Segmenter('zh', { granularity: 'grapheme' }).segment(body))
     points.add(s.index);

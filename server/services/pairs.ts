@@ -68,6 +68,7 @@ function present(db: DatabaseSync, p: Pair) {
     );
     return {
       body,
+      version,
       run: a.id,
       model: a.returned_model || a.model,
       condition: a.condition,
@@ -117,6 +118,9 @@ export function startPair(db: DatabaseSync, data: Fields) {
 // Levenshtein distance in grapheme clusters, two rows of working memory.
 // A large unbounded comparison would stall the local server.
 export function burden(before: string, after: string) {
+  // Browsers normalize CRLF in a textarea, even when the author makes no edit.
+  before = before.replace(/\r\n?/g, '\n');
+  after = after.replace(/\r\n?/g, '\n');
   const a = glyphs(before),
     b = glyphs(after);
   if (!a.length) return null;

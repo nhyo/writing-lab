@@ -124,6 +124,28 @@ test('本机身份隔离文库、风格、素材、历史和原件，切换后�
   const nextA = await enter({ id: 'default' }, nextB);
   assert.deepEqual(await call(nextA, 'library'), first);
 });
+test('R10 修订、编辑反馈、模型预览和盲评记录遵守身份隔离', async (t) => {
+  const { call, enter } = start(t);
+  const a = await enter({ id: 'default' }),
+    b = await enter({ name: '另一个文库' });
+  const task = await call(a, 'writing/tasks', { topic: '修订隔离', assistance: 'draft' });
+  const make = (body) => call(a, 'writing/import', { task: task.id, revision: 1, body });
+  const d = await make('甲的原始记录。');
+  await make('乙的原始记录。');
+  const path = 'revisions/' + d.id;
+  const stamp = { base: d.version, revision: 1 };
+  await call(b, path, undefined, 400);
+  await call(b, path, { ...stamp, action: 'edit', body: '更改' }, 400);
+  await call(b, path + '/preview', { ...stamp, start: 0, end: 1, instruction: '更改' }, 400);
+  await call(a, path, { ...stamp, action: 'edit', body: '我的原始记录。' });
+  const event = (await call(a, path)).edits[0];
+  await call(b, path + '/feedback', { event: event.id, decision: 'ignore', revision: 2 }, 400);
+  const runs = await call(a, 'writing/' + task.id + '/history');
+  const pair = await call(a, 'pairs/start', { a: runs[0].id, b: runs[1].id });
+  assert.deepEqual(await call(b, 'pairs/' + task.id), []);
+  await call(b, 'pairs/start', { id: pair.id }, 400);
+  assert.equal((await call(a, path)).version.body, '我的原始记录。');
+});
 
 test('只删除当前用户，拒绝错误昵称和旧确认，保留其他文库，最后一个用户不复活', async (t) => {
   const { dir, call, enter, restart } = start(t);
