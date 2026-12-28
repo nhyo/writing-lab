@@ -10,7 +10,7 @@ const Blind = (() => {
     unknown: '其他或未知',
   };
   function setup(history, pairs) {
-    const list = history.filter((r) => r.output);
+    const list = history.filter((r) => r.output && !r.settings.span);
     const opts = Object.fromEntries(
       list.map((r, i) => [r.id, '首稿 ' + (list.length - i) + ' · 任务 v' + r.revision]),
     );

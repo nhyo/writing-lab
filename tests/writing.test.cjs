@@ -10,6 +10,89 @@ const { DeepSeek } = require('../dist/services/provider');
 const { styleView, styleChange } = require('../dist/services/style');
 const { impact, remove } = require('../dist/services/cleanup');
 const { rank } = require('../dist/services/matching');
+const { saveDraft, readDraft } = require('../dist/services/tasks');
+const { mergeDraft } = require('../dist/services/draft-merge');
+
+test('正文合并 · 只接受指定改动，拒绝过期，保留撤销前后的记录', (t) => {
+  const { db, writing, card, docs } = setup(t);
+  const info = { task: card.id, revision: 1 };
+  const save = (body, edit) =>
+    saveDraft(db, { ...card.card, id: card.id, revision: 1, body, edit });
+  const original = '甲。\n我的手写段落 👩‍💻。\n乙。\n';
+  save(original, 0);
+  const source = writing.manual({ ...info, body: '丙。\n我的手写段落 👩‍💻。\n丁。\n新增一句。\n' });
+  const oldImpact = impact(docs, source.id);
+  const run = writing.history(card.id)[0].id;
+  const merge = (action, extra = {}) => mergeDraft(db, { ...info, action, run, ...extra });
+  const read = () => readDraft(db, card.id).body;
+  const { patches, token } = merge('preview');
+  assert.equal(patches.length, 3);
+  assert.equal(read(), original);
+  for (const selected of [[], [3], [-1], [1, 1]])
+    assert.throws(() => merge('apply', { token, selected }));
+  assert.throws(() => merge('apply', { token, append: true, selected: [0] }));
+  const { edit } = merge('apply', { token, selected: [2, 0] });
+  assert.equal(read(), '丙。\n我的手写段落 👩‍💻。\n乙。\n新增一句。\n');
+  assert.throws(() => merge('apply', { token, selected: [0] }), /变化/);
+  assert.equal(merge('log')[0].patches.length, 2);
+  merge('undo', { edit });
+  assert.equal(read(), original);
+  assert.ok(merge('log')[0].undone);
+  const appended = merge('preview', { append: true });
+  const updated = merge('apply', { append: true, token: appended.token, selected: [0] });
+  assert.ok(read().startsWith(original));
+  save('我又改了一次。', updated.edit);
+  assert.throws(() => merge('undo', { edit: updated.edit }), /已编辑/);
+  assert.equal(read(), '我又改了一次。');
+  const other = writing.save({ topic: '其他草稿' });
+  assert.throws(() => merge('preview', { task: other.id }));
+  assert.throws(() => remove(docs, source.id, oldImpact.key), /变化/);
+  const check = impact(docs, source.id);
+  assert.equal(check.merges, 2);
+  remove(docs, source.id, check.key);
+  assert.deepEqual(merge('log'), []);
+  assert.equal(read(), '我又改了一次。');
+});
+
+test('正文辅写 · 限定选区或光标，保留手改、空白和表情，阻止过期预览', async (t) => {
+  const { db, writing, card, mock, send } = setup(t);
+  const info = { task: card.id, revision: 1 };
+  const original = '私密开头👩‍💻\n\n天气很好。\n  我的结尾';
+  const save = (body, edit) =>
+    saveDraft(db, { ...card.card, id: card.id, revision: 1, body, edit });
+  save(original, 0);
+  const read = () => readDraft(db, card.id).body;
+  const start = original.indexOf('天气');
+  const preview = (start, end, edit) =>
+    writing.preview({ ...info, purpose: 'draft', keys: [], span: { start, end, edit } });
+  assert.throws(() => preview(5, 6, 1), /表情/);
+  const candidate = preview(start, start + 5, 1);
+  assert.match(JSON.stringify(candidate.request), /天气很好/);
+  assert.doesNotMatch(JSON.stringify(candidate.request), /私密开头|我的结尾/);
+  mock.reply = () => '天气真好。';
+  await send(candidate);
+  const merge = (ticket, action, extra = {}) =>
+    mergeDraft(db, { ...info, run: ticket, action, ...extra });
+  assert.equal(read(), original);
+  const suggestion = merge(candidate.ticket, 'preview');
+  assert.deepEqual(suggestion.patches, [{ at: start + 2, before: '很', after: '真' }]);
+  merge(candidate.ticket, 'apply', { token: suggestion.token, selected: [0] });
+  assert.equal(read(), original.replace('很', '真'));
+  const insert = preview(start, start, 2);
+  assert.doesNotMatch(JSON.stringify(insert.request), /我的结尾/);
+  mock.reply = () => '走到窗边。';
+  await send(insert);
+  const patch = merge(insert.ticket, 'preview');
+  assert.deepEqual(patch.patches, [{ at: start, before: '', after: '走到窗边。' }]);
+  const late = preview(start, start, 2);
+  save('用户更新的版本。', 2);
+  await assert.rejects(send(late), /正文已变化/);
+  assert.throws(
+    () => merge(insert.ticket, 'apply', { token: patch.token, selected: [0] }),
+    /正文已变动/,
+  );
+  assert.equal(read(), '用户更新的版本。');
+});
 
 function setup(t) {
   const dir = fs.mkdtempSync(path.resolve('private/write-test-'));
@@ -42,7 +125,21 @@ function setup(t) {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  return { dir, db, docs, mock, writing, materials, add, change, sent, card, options, preview, send };
+  return {
+    dir,
+    db,
+    docs,
+    mock,
+    writing,
+    materials,
+    add,
+    change,
+    sent,
+    card,
+    options,
+    preview,
+    send,
+  };
 }
 test('G01–04 任务版本、自动匹配、体裁与用途隔离、事实歧义', (t) => {
   const { add, change, options, writing, materials, card, docs } = setup(t);
@@ -81,7 +178,12 @@ test('G01–04 任务版本、自动匹配、体裁与用途隔离、事实歧�
     false,
   );
   assert.ok(rank('地图 API', ['无关', '地图 API'], (x) => x)[0].score > 0);
-  const newTask = writing.save({ ...card.card, id: card.id, revision: 1, outline: '第一段\n第二段' });
+  const newTask = writing.save({
+    ...card.card,
+    id: card.id,
+    revision: 1,
+    outline: '第一段\n第二段',
+  });
   assert.equal(newTask.revision, 2);
   assert.throws(() => options(), /任务已变化/);
   assert.throws(() => writing.save({ id: card.id, topic: '过期', revision: 1 }));
@@ -237,7 +339,9 @@ test('G06 部分提取、整篇零条、重复提取和服务重开', async (t) 
   assert.equal(docs.list()[0].material, 'done');
   assert.equal(
     db
-      .prepare("SELECT result_count n FROM analysis_jobs WHERE status='done' AND purpose='material'")
+      .prepare(
+        "SELECT result_count n FROM analysis_jobs WHERE status='done' AND purpose='material'",
+      )
       .get().n,
     0,
   );
@@ -276,7 +380,10 @@ test('G08 未配置、超时和规则用途撤回不发送旧预览', async (t) 
   const short = new Writing(docs, mock, 10);
   mock.reply = () => new Promise((resolve) => setTimeout(() => resolve('迟到'), 50));
   const request = short.preview({ task: card.id, revision: 1, purpose: 'draft', keys: [] });
-  await assert.rejects(short.send({ ticket: request.ticket, purpose: 'draft', confirm: true }), /超时/);
+  await assert.rejects(
+    short.send({ ticket: request.ticket, purpose: 'draft', confirm: true }),
+    /超时/,
+  );
   assert.equal(writing.history(card.id)[0].state, 'failed');
   assert.equal(sent.length, 1);
 });

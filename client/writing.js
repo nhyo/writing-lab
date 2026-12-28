@@ -106,7 +106,7 @@ const Writer = (() => {
     <div class="style-tabs draft-tabs">${Object.entries(tabs)
       .map(([k, v]) => b('tab', v, k, k === tab ? 'chosen' : ''))
       .join('')}</div>
-    ${tab === 'editor' ? editor(task?.card || {}) : tab === 'sources' ? sources() : tab === 'history' ? runs() : tab === 'blind' ? Blind.setup(history, pairs) : compare()}`;
+    ${tab === 'editor' ? editor(task?.card || {}) : tab === 'sources' ? sources() : tab === 'history' ? '<div id="merge-review"></div>' + runs() : tab === 'blind' ? Blind.setup(history, pairs) : compare()}`;
   }
   function sampleGenres() {
     return state.profiles
@@ -133,6 +133,7 @@ const Writer = (() => {
     return `<form id="task-form" class="draft-workspace" autocomplete="off">
       <section class="card manuscript">
         <input aria-label="草稿标题" name="topic" placeholder="无标题草稿" value="${esc(c.topic)}" maxlength="500">
+        <div class="spread draft-assist"><div class="row">${b('assist', 'AI 辅写', '', 'compact')}<small>选中润色 · 光标续写</small></div>${b('log', '合并记录', '', 'compact link')}</div>
         <textarea id="draft-body" name="body" aria-label="草稿正文" placeholder="从这里开始写作…" maxlength="2000000">\n${esc(manuscript)}</textarea>
         <div class="spread draft-footer">
           <div class="row"><small id="draft-count">${count(manuscript)}</small><small role="status" id="draft-status">${edit ? '已保存到本机' : '自动保存到本机'}</small></div>
@@ -149,7 +150,7 @@ const Writer = (() => {
         <div class="grid">${input('audience', '读者', c.audience)}${input('purpose', '用途', c.purpose)}</div>
         ${area('outline', '提纲', c.outline)}
         ${select('assistance', '允许的模型协助', assist, c.assistance || 'offline')}
-        <small>正文仅存本机。模型起草使用标题、写作设置和你核对的来源。</small>
+        <small>整篇起草不发送正文。AI 辅写仅在核对授权后发送选区或光标前文及写作设置。</small>
         <details><summary>事实、写作要求与引用</summary>
         ${area('facts', '本次必要事实 · 含角色和数字', c.facts, 2)}${area('constraints', '写作要求与禁用内容', c.constraints, 2)}
         ${input('references', '引用要求', c.references)}</details>
@@ -322,10 +323,10 @@ const Writer = (() => {
         .map(
           (
             r,
-          ) => `<section class="card"><div class="spread"><h3>${modes[r.purpose]} · ${esc(r.card.topic)}</h3>${tag(status[r.state], r.state === 'done' ? 'good' : 'warn')}</div>
+          ) => `<section class="card"><div class="spread"><h3>${r.settings.span ? '局部建议' : modes[r.purpose]} · ${esc(r.card.topic)}</h3>${tag(status[r.state], r.state === 'done' ? 'good' : 'warn')}</div>
  <p>${stamp(r)} · 任务 v${r.revision} · ${esc(r.provider)} ${esc(r.returned_model || r.model)} ${r.purpose === 'draft' || r.purpose === 'import' ? '· ' + conditions[r.condition] : ''}</p>
  <p>${r.settings.experiment ? tag(experiments[r.settings.experiment]) : ''}${esc(r.summary)}${r.purpose !== 'import' ? ' · 输入 / 输出 token　' + (r.usage?.input ?? '未知') + ' / ' + (r.usage?.output ?? '未知') : ''}</p>
- ${r.output ? `<p>${esc(ReviewUI.reportText(result(r)))}　·　本机自检 ${esc(result(r)?.label || '未自检')}</p><div class="actions">${button('revise', '修订历史稿', r.document_id, 'primary')}${b('review', '核对成稿', r.id)}${openDoc(r.document_id, '打开历史稿')}${button('delete', '删除历史稿', r.document_id, 'danger')}${b('export', '导出正文', r.id)}</div>` : r.state === 'done' && ['draft', 'import'].includes(r.purpose) ? '<p>历史稿已删除。</p>' : ''}
+ ${r.output ? `<p>${esc(ReviewUI.reportText(result(r)))}　·　本机自检 ${esc(result(r)?.label || '未自检')}</p><div class="actions">${b('merge', '对比并合并', r.id, 'primary')}${button('revise', '修订历史稿', r.document_id)}${b('review', '核对成稿', r.id)}${openDoc(r.document_id, '打开历史稿')}${button('delete', '删除历史稿', r.document_id, 'danger')}${b('export', '导出正文', r.id)}</div>` : r.state === 'done' && ['draft', 'import'].includes(r.purpose) ? '<p>历史稿已删除。</p>' : ''}
  <details><summary>任务与来源 · ${r.sources.length} 项</summary><p>${esc([r.card.audience, r.card.purpose, r.card.outline, r.card.facts, r.card.constraints, r.card.references].filter(Boolean).join(' · '))}</p>
  ${r.sources.map((s) => `<p>${s.slot} · ${kinds[s.kind]} ${s.rule_revision ? '规则 v' + s.rule_revision : ''} ${s.kind === 'statistics' ? r.statistics.map((m) => button('source', title(m.document_id), [m.document_id, m.version_id].join(','), 'link')).join('、') : s.document_id ? button('source', title(s.document_id), [s.document_id, s.version_id, s.segment_id].join(','), 'link') : s.preference ? esc(JSON.parse(s.preference)[1]) + ' v' + JSON.parse(s.preference)[2] : esc(state.materials.find((m) => m.id === s.material_id)?.title)}</p>`).join('')}
  ${r.settings.sourceCount > r.sources.length ? '<p>部分引用已移除。</p>' : ''}</details></section>`,
@@ -334,7 +335,7 @@ const Writer = (() => {
     );
   }
   function compare() {
-    const list = history.filter((x) => x.output);
+    const list = history.filter((x) => x.output && !x.settings.span);
     if (list.length < 2)
       return '<div class="note">请为同一任务保留至少两份成稿。可以手动导入，也可以分别确认两次起草。只改变写法勾选，即可比较范文与范文加档案。</div>';
     const opts = list.map(
@@ -419,22 +420,32 @@ const Writer = (() => {
       });
     };
   }
-  async function prepare() {
+  async function returnToEditor(text) {
+    tab = 'editor';
+    await refresh();
+    message(text);
+  }
+  async function prepare(span) {
     const keys = [...document.querySelectorAll('[name=writing-source]:checked')].map(
       (x) => x.value,
     );
     preview = await api('writing/preview', {
       ...query(),
+      ...(span ? { purpose: 'draft', span } : {}),
       keys,
       experiment: document.querySelector('[name=experiment]')?.value,
     });
     const p = preview;
     panel(
-      '核对发送内容',
+      span
+        ? span.start === span.end
+          ? '光标续写 · 核对发送内容'
+          : '选区润色 · 核对发送内容'
+        : '核对发送内容',
       `<div class="spread"><h3>${esc(p.provider)} · ${esc(p.request.model)}</h3>${tag(modes[p.purpose] + (purpose === 'draft' ? ' · ' + conditions[p.condition] : ''), 'good')}</div>
  ${p.baseUrl ? `<p>服务地址　${esc(p.baseUrl)}</p>` : ''}
  <p>输入 ${p.size} 字符 · 输出上限 ${p.request.max_tokens} token · ${p.sources.length} 项来源</p>
- <div class="note">本次仅发送下方请求。含有 ${p.sources.filter((s) => s.kind === 'example' || s.kind === 'sentence').length} 条原句。请核对事实和私人信息。一次调用可能产生费用，取消后已发送数据无法收回。</div>
+ <div class="note">本次仅发送下方请求。${span ? (span.start === span.end ? '包含写作设置及光标前约 300 字，只建议插入。' : '包含写作设置和选中文字，只建议修改选区。') : '含有 ' + p.sources.filter((s) => s.kind === 'example' || s.kind === 'sentence').length + ' 条原句。'}请核对事实和私人信息。一次调用可能产生费用，取消后已发送数据无法收回。</div>
  <div class="request-preview">${p.sources.map((s, i) => `<p>S${i + 1} · ${kinds[s.kind]} · ${esc(s.title)} · ${esc(s.reason)}</p>`).join('')}
  <h3>实际请求正文</h3><pre>${esc(JSON.stringify(p.request, null, 2))}</pre></div>
  ${p.configured ? `<label><input type="checkbox" id="permit-once">授权向 ${esc(p.provider)} 发送以上内容，仅用于本次${modes[p.purpose]}，我了解可能产生费用。</label>` : '<p>尚未配置模型。预览仅保存在本机，可选择导入成稿。</p>'}
@@ -466,6 +477,7 @@ const Writer = (() => {
     tab = 'history';
     await refresh();
     message(error?.message || result.summary);
+    if (result?.output) await DraftMerge.review(taskInfo(), ticket, returnToEditor);
   }
   async function inspect(value, download) {
     const [id, version] = value.split('|');
@@ -496,6 +508,20 @@ const Writer = (() => {
   }
   async function handle(act, v) {
     switch (act) {
+      case 'assist': {
+        if (!['draft', 'both'].includes(task?.card.assistance)) {
+          toggleSettings(true);
+          message('请在写作设置中允许起草，再选中文字或放置光标。');
+          return;
+        }
+        const body = $('draft-body');
+        return prepare({ start: body.selectionStart, end: body.selectionEnd, edit });
+      }
+      case 'log':
+        if (!task) return message('暂无已合并的改动');
+        return DraftMerge.log(taskInfo(), returnToEditor);
+      case 'merge':
+        return DraftMerge.review(taskInfo(), v, returnToEditor);
       case 'new':
         task = null;
         tab = 'editor';

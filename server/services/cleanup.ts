@@ -90,6 +90,10 @@ export function impact(docs: Documents, id: string) {
     ON r.base=v.id WHERE v.document_id=? ORDER BY r.id`,
     )
     .all(id);
+  const merges = db.prepare(
+    `SELECT m.task_id,m.edit,m.undone FROM draft_merges m JOIN document_versions v
+    ON v.id=m.source WHERE v.document_id=? ORDER BY m.task_id,m.edit`,
+  ).all(id);
   const key = digest(
     JSON.stringify([
       doc.revision,
@@ -105,6 +109,7 @@ export function impact(docs: Documents, id: string) {
       runs,
       pairs,
       revisions,
+      merges,
     ]),
   );
   return {
@@ -116,6 +121,7 @@ export function impact(docs: Documents, id: string) {
     runs: runs.length,
     pairs: pairs.length,
     revisions: revisions.length,
+    merges: merges.length,
     checks: checks.length,
     reports: reports.length,
     versions: versions.length,

@@ -97,6 +97,7 @@ export function startPair(db: DatabaseSync, data: Fields) {
       '请选择同一任务版本的两份不同首稿',
     );
     for (const r of [a, b]) {
+      ensure(!JSON.parse(r.settings).span, '局部建议不能作为完整首稿参加盲评');
       if (JSON.parse(r.settings).workflow === 'anchors') {
         const current = one<{ current_id: string; body: string }>(
           db,

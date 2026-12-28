@@ -584,6 +584,7 @@ document.addEventListener('click', (e) => {
         <p>同时移除 ${info.related.length} 条文章关系、${info.snapshots} 份快照、${info.reviews} 个规则版本和 ${info.runs} 次写作中的相关引用。关联的实验备注也会清除。</p>
         <p>影响 ${info.materials.length} 条素材。${info.materials.length ? esc(info.materials.map((m) => m.title).join('、')) + '。仅有此来源的素材会删除，共享素材需重新核实。' : ''}</p>
         ${info.revisions||info.pairs?`<p>同时清除 ${info.revisions} 次局部模型请求记录和 ${info.pairs} 组盲评（含评语与改稿）。</p>`:''}
+        ${info.merges?`<p>将删除 ${info.merges} 条相关合并记录和撤销依据。已合入草稿的文字仍保留。</p>`:''}
         <p>其他文章、独立保存的历史稿、独立确认的偏好和自述、文库之外的原文件会保留。</p>
         <div class="actions">${button('close', '取消')}${button('remove-confirm', '确认彻底删除', v + ',' + info.key, 'danger')}</div>`,
         );

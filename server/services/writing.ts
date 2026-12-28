@@ -99,6 +99,7 @@ export class Writing {
       purpose: choice(data.purpose, purposes),
       keys: data.keys.map((x) => string(x, '', 1000)),
       experiment: string(data.experiment),
+      span: data.span,
     };
     const plan = prepare(this.docs, this.provider, selection);
     const now = Date.now();
@@ -223,6 +224,7 @@ export class Writing {
           '这批原句已提交，避免重复提取',
         );
       const settings = {
+        span: p.span,
         max_tokens: p.request.max_tokens,
         inputCharacters: p.size,
         sourceCount: p.sources.length,
@@ -273,7 +275,7 @@ export class Writing {
         ensure(result.content.length <= 100000, '模型输出过长');
         const output = purpose === 'draft' ? this.archive(id, active.current, result.content) : null;
         const summary = output
-          ? '首稿已保存，待作者核对'
+          ? active.span ? '局部建议已保存，正文未改动' : '首稿已保存，待作者核对'
           : '已提取 ' +
             extract(
               this.docs,

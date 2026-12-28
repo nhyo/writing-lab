@@ -63,7 +63,8 @@ export function saveTask(db: DatabaseSync, data: Fields) {
 
 export function readDraft(db: DatabaseSync, id: string) {
   const current = task(db, id);
-  const draft = db.prepare('SELECT body,edit FROM writing_drafts WHERE task_id=?').get(id);
+  const draft = db.prepare('SELECT body,edit FROM writing_drafts WHERE task_id=?').get(id) as
+    { body: string; edit: number } | undefined;
   return { ...current, body: draft?.body ?? '', edit: draft?.edit ?? 0 };
 }
 
@@ -75,15 +76,22 @@ export function saveDraft(db: DatabaseSync, data: Fields) {
       '草稿正文无效或超过 200 万个 UTF-16 单位',
     );
     const current = appendCard(db, data, true);
-    const edit =
-      db.prepare('SELECT edit FROM writing_drafts WHERE task_id=?').get(current.id)?.edit ?? 0;
-    ensure(data.edit === edit, '草稿已在其他页面修改，请先导出正文再刷新');
-    const next = Number(edit) + 1;
-    db.prepare(
-      `INSERT INTO writing_drafts(task_id,revision,edit,body) VALUES(?,?,?,?)
+    const edit = writeBody(db, current, data.edit, body);
+    return { ...current, edit };
+  });
+}
+
+// Caller owns the transaction, including any merge record or task card change.
+export function writeBody(db: DatabaseSync, current: Task, expected: unknown, body: string) {
+  ensure(body.length <= 2000000, '合并后正文超过 200 万个 UTF-16 单位');
+  const edit =
+    db.prepare('SELECT edit FROM writing_drafts WHERE task_id=?').get(current.id)?.edit ?? 0;
+  ensure(expected === edit, '草稿已在其他页面修改，请先导出正文再刷新');
+  const next = Number(edit) + 1;
+  db.prepare(
+    `INSERT INTO writing_drafts(task_id,revision,edit,body) VALUES(?,?,?,?)
       ON CONFLICT(task_id) DO UPDATE SET revision=excluded.revision, edit=excluded.edit,
       updated=excluded.updated, body=excluded.body`,
-    ).run(current.id, current.revision, next, body);
-    return { ...current, edit: next };
-  });
+  ).run(current.id, current.revision, next, body);
+  return next;
 }
