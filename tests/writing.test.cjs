@@ -460,3 +460,30 @@ test('G03 统计可独立使用，文库变化后核对页不伪造历史数值'
   remove(docs, a.id, info.key);
   assert.equal(review(docs, run.id).sources[0].text, '');
 });
+
+test('目标字数 · 只要求整篇起草，明确写出范围，并报告实际字数', async (t) => {
+  const { writing, db, docs } = setup(t);
+  const card = writing.save({ topic: '夜跑', length: 1000, assistance: 'draft' });
+  const info = { task: card.id, revision: card.revision, purpose: 'draft', keys: [] };
+  const { edit } = saveDraft(db, { ...card.card, id: card.id, revision: card.revision, body: '我先绕着操场走了一圈。风很大。', edit: 0 });
+  const whole = writing.preview(info).request;
+  assert.match(whole.messages[0].content, /正文约 1000 字，写到 900 至 1100 字之间/);
+  assert.equal(JSON.parse(whole.messages[1].content)['要求']['目标字数'], 1000);
+  assert.equal(whole.max_tokens, 2256);
+  // 润色和续写都不带整篇的字数。
+  for (const span of [{ start: 0, end: 11 }, { start: 11, end: 11 }]) {
+    const { request } = writing.preview({ ...info, span: { ...span, edit } });
+    assert.doesNotMatch(JSON.stringify(request.messages), /1000|目标字数|length/);
+  }
+  for (const [size, text] of [[451, /共 451 字，目标 1000 字，明显偏短/], [950, /共 950 字，目标 1000 字$/], [1300, /明显偏长$/]]) {
+    const model = new Writing(docs, {
+      name: '替身',
+      model: 'fixture',
+      configured: true,
+      complete: async () => ({ content: '字'.repeat(size - 1) + '\n 。', model: 'fixture', usage: null }),
+    });
+    const { ticket } = model.preview(info);
+    assert.match((await model.send({ ticket, purpose: 'draft', confirm: true })).summary, text);
+    model.close();
+  }
+});

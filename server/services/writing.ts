@@ -24,6 +24,17 @@ type Run = {
   card: string;
 };
 type Ticket = { revision?: number; selection: Selection; expires: number; fingerprint: string };
+// Models often miss the requested length, so the author is told how far off the draft is.
+function drafted(body: string, target: number) {
+  const size = [...body.replace(/\s/gu, '')].length;
+  const off =
+    size < target * 0.8
+      ? '，明显偏短。可以补充提纲或事实后重新起草，也可以合并后用光标续写'
+      : size > target * 1.2
+        ? '，明显偏长'
+        : '';
+  return `首稿已保存，待作者核对。共 ${size} 字，目标 ${target} 字${off}`;
+}
 export class Writing {
   readonly revisions: ModelRevisions;
   private tickets = new Map<string, Ticket>();
@@ -241,7 +252,7 @@ export class Writing {
         comparison: p.comparison,
         thinking: p.request.thinking?.type ?? 'default',
         baseUrl: this.provider.baseUrl,
-        promptVersion: purpose === 'rules' ? 2 : 1,
+        promptVersion: purpose === 'facts' ? 1 : 2,
         experiment: p.experiment,
         control: p.control,
         temperature: p.request.temperature,
@@ -285,7 +296,7 @@ export class Writing {
         ensure(result.content.length <= 100000, '模型输出过长');
         const output = purpose === 'draft' ? this.archive(id, active.current, result.content) : null;
         const summary = output
-          ? active.span ? '局部建议已保存，正文未改动' : '首稿已保存，待作者核对'
+          ? active.span ? '局部建议已保存，正文未改动' : drafted(result.content, active.current.card.length)
           : extract(
               this.docs,
               id,

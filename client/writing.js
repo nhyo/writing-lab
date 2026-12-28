@@ -61,8 +61,9 @@ const Writer = (() => {
   const count = (s) => {
     let size = 0;
     for (const ch of s) if (!/\s/u.test(ch)) size++;
-    return size + ' 字';
+    return size;
   };
+  const tally = (body, target) => `${count(body)} / ${target || 1000} 字`;
   async function load() {
     data = await api('writing');
     if (task !== null) task = data.tasks.find((t) => t.id === task?.id) ?? data.tasks[0];
@@ -146,7 +147,7 @@ const Writer = (() => {
         <div class="spread draft-assist"><div class="row">${b('assist', 'AI 辅写', '', 'compact')}<small>选中润色 · 光标续写</small></div><div class="row">${b('edits', '我的修改', '', 'compact link')}${b('log', '合并记录', '', 'compact link')}</div></div>
         <textarea id="draft-body" name="body" aria-label="草稿正文" placeholder="从这里开始写作…" maxlength="2000000">\n${esc(manuscript)}</textarea>
         <div class="spread draft-footer">
-          <div class="row"><small id="draft-count">${count(manuscript)}</small><small role="status" id="draft-status">${edit ? '已保存到本机' : '自动保存到本机'}</small></div>
+          <div class="row"><small id="draft-count" title="当前字数 / 初稿目标字数">${tally(manuscript, c.length)}</small><small role="status" id="draft-status">${edit ? '已保存到本机' : '自动保存到本机'}</small></div>
           <div class="row">${b('download', '导出 TXT', '', 'compact')}${b('save', '保存草稿', '', 'compact primary')}</div>
         </div>
       </section>
@@ -154,7 +155,8 @@ const Writer = (() => {
         <div class="spread"><h3>写作设置</h3>${button('model-settings', '模型设置', '', 'link compact')}</div>
         <div class="grid"><label>体裁<select name="genreId">${genreOptions(c.genreId, '未指定')}</select></label>
         <label>写作风格<select name="style">${styleOptions(c.style, '不指定')}</select></label>
-        <label>目标字数<input type="number" name="length" value="${c.length || 1000}" required min="50" max="4000"></label></div>
+        <label>初稿目标字数<input type="number" name="length" value="${c.length || 1000}" required min="50" max="4000"></label></div>
+        <small>目标字数供模型整篇起草时参考，不限制你自己写作。</small>
         <div class="grid">${input('audience', '读者', c.audience)}${input('purpose', '用途', c.purpose)}</div>
         ${area('outline', '提纲', c.outline)}
         ${select('assistance', '允许的模型协助', assist, c.assistance || 'offline')}
@@ -257,7 +259,8 @@ const Writer = (() => {
     }
     changed = true;
     statusText('尚有修改');
-    if (e.target.id === 'draft-body') $('draft-count').textContent = count(e.target.value);
+    if (['draft-body', 'length'].includes(e.target.id || e.target.name))
+      $('draft-count').textContent = tally($('draft-body').value, $('task-form').elements.namedItem('length').value);
     clearTimeout(timer);
     if (!e.isComposing) timer = setTimeout(() => flush().catch(() => {}), 800);
   }
@@ -325,6 +328,7 @@ const Writer = (() => {
     return `${header}<section class="card source-guide"><h3>${guides[purpose].title}</h3><p>${guides[purpose].text}</p>
  <ol>${guides[purpose].steps.map((s) => `<li>${s}</li>`).join('')}</ol><p>选择和取消都只在本机进行，不会改动文章、规则和素材。授权之前，什么都不会发送。</p>${into}</section>
  ${options.warnings.map((w) => `<div class="note">${esc(w)}</div>`).join('')}
+ ${purpose === 'draft' && task.card.length >= 500 && !task.card.outline.trim() && !task.card.facts.trim() ? `<div class="note spread"><span>提纲和必要事实都是空的，模型只能根据标题写，初稿容易偏短或空泛。建议先写几条提纲。</span>${b('outline', '去写提纲', '', 'compact')}</div>` : ''}
  ${purpose === 'draft' ? ['advice', 'fact', 'example'].map(sourceGroup).join('') : articleGroup()}
  ${
    purpose === 'draft'
@@ -687,11 +691,12 @@ const Writer = (() => {
         return downloadDraft();
       case 'toggle':
         return toggleSettings(!settingsOpen);
+      case 'outline':
       case 'edit':
         tab = 'editor';
         await refresh();
         toggleSettings(true);
-        $('task-form').elements.assistance.focus();
+        $('task-form').elements.namedItem(act === 'outline' ? 'outline' : 'assistance').focus();
         return;
       case 'import':
         return manual();

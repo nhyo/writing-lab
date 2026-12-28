@@ -364,6 +364,19 @@ test('来源与预览 · 按文章选择，全选、取消、超出上限和提�
   await page.goto(await app.listen({ port: 0, host: '127.0.0.1' }));
   await click('写作台');
   await click('来源与预览');
+  // 没有提纲时提醒，并直接带到提纲框。正文字数与目标并排显示。
+  await click('去写提纲');
+  await page.waitForFunction(() => document.activeElement.name === 'outline');
+  await page.locator('#draft-count').getByText('0 / 1000 字').waitFor();
+  await page.fill('#draft-body', '先写 一句。');
+  await page.fill('#task-form [name=length]', '800');
+  await page.locator('#draft-count').getByText('5 / 800 字').waitFor();
+  await page.fill('#task-form [name=outline]', '先写经过，再写想法');
+  await page.getByText('已保存到本机').first().waitFor();
+  await shot('length-editor');
+  await click('来源与预览');
+  await total.waitFor();
+  assert.equal(await page.getByText('提纲和必要事实都是空的').count(), 0);
   // 起草：分组全选与取消，合计随之变化。
   const examples = page.locator('[data-group=example]');
   await examples.getByRole('button', { name: '全部选中' }).click();
@@ -425,6 +438,7 @@ test('来源与预览 · 按文章选择，全选、取消、超出上限和提�
   await click('写作台');
   await click('来源与预览');
   await click('提取素材');
+  await total.getByText('还没有选择文章').waitFor();
   await click('全部选中');
   await total.getByText('超出一次能发送的上限').waitFor();
   assert.equal(await send.isDisabled(), true);
