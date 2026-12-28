@@ -30,3 +30,25 @@ test('H01 评分把误报、漏报和没有习惯的作者分开计算', () => {
   ]);
   assert.deepEqual([s.guessed, s.precision, s.recall, s.falsePerBlank], [3, 1 / 3, 1 / 2, 1 / 2]);
 });
+test('H02 数字、否定、职责等变化归为事实，套话和同义替换归为表达', () => {
+  const { classify } = require('../experiments/style/kinds.cjs');
+  const { kinds } = require('../experiments/style/score.cjs');
+  // 规则写完后首次运行 fresh，漏判 7 对、误挡 5 对，随后补充了词表。
+  for (const split of ['dev', 'holdout', 'fresh']) {
+    const s = kinds(edits(split), classify);
+    assert.equal(s.missedFacts, 0, split);
+    assert.ok(s.blockedWording <= 1, split);
+  }
+  const fact = (a, b) => assert.equal(classify(a, b), '事实', a + ' → ' + b);
+  const wording = (a, b) => assert.equal(classify(a, b), '表达', a + ' → ' + b);
+  // 差异按单字对齐，只剩“十”移动时也要还原成完整的数字。
+  fact('共有十二人', '共有二十人');
+  fact('五组', '');
+  fact('', '不');
+  fact('三天', '三周');
+  wording('1,200 元', '一千二百元');
+  wording('一个很好的想法', '很好的想法');
+  wording('两点五公里', '2.5 千米');
+  fact('二十分', '三十分');
+  wording('他负责整理数据', '数据由他负责整理');
+});

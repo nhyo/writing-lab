@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { transaction } from '../db/connection';
-import { changes } from './changes';
+import { hunks, type Hunk } from './changes';
+import { factual } from './facts';
 import {
   getDoc,
   getVersion,
@@ -18,8 +19,6 @@ import { getStyle } from './profiles';
 import { Materials } from './materials';
 import type { Documents } from './documents';
 
-const facts =
-  /\d|[零一二两三四五六七八九十百千万亿]|负责|主导|协助|参与|独立|导致|因此|证明|未|无|没|不|否|可能|因果|仅|参加|完成|改为|担任|任职|增加|减少/u;
 type Edit = {
   id: string;
   actor: string;
@@ -32,6 +31,13 @@ type Edit = {
   material: string | null;
 };
 
+export function editKind(before: string, after: string, h: Hunk, coarse = false) {
+  if (h.move) return 'move';
+  if (coarse) return 'unknown';
+  if (!(before.slice(h.oldStart, h.oldEnd) + after.slice(h.newStart, h.newEnd)).trim()) return 'format';
+  if (factual(before, after, h)) return 'fact';
+  return h.newStart === h.newEnd ? 'delete' : 'wording';
+}
 export function recordEdits(
   docs: Documents,
   base: Version,
@@ -39,47 +45,14 @@ export function recordEdits(
   body: string,
   actor: string,
 ) {
-  const { pieces, coarse } = changes(base.body, body);
+  const { list, coarse } = hunks(base.body, body);
   const add = docs.db.prepare(
-    'INSERT INTO edit_events(id,base,version,old_start,old_end,new_start,new_end,actor,kind) VALUES(?,?,?,?,?,?,?,?,?)',
+    'INSERT INTO edit_events(id,base,version,old_start,old_end,new_start,new_end,actor,kind,method) VALUES(?,?,?,?,?,?,?,?,?,2)',
   );
-  let a = 0,
-    b = 0,
-    startA = 0,
-    startB = 0;
-  function emit(moved = false) {
-    const prev = base.body.slice(startA, a),
-      next = body.slice(startB, b);
-    if (!prev && !next) return;
-    const kind =
-      actor === 'restore'
-        ? 'restore'
-        : moved
-          ? 'move'
-          : coarse
-            ? 'unknown'
-            : !(prev + next).trim()
-              ? 'format'
-              : facts.test(prev + next)
-                ? 'fact'
-                : !next
-                  ? 'delete'
-                  : 'wording';
-    add.run(randomUUID(), base.id, version, startA, a, startB, b, actor, kind);
-    startA = a;
-    startB = b;
+  for (const h of list) {
+    const kind = actor === 'restore' ? 'restore' : editKind(base.body, body, h, coarse);
+    add.run(randomUUID(), base.id, version, h.oldStart, h.oldEnd, h.newStart, h.newEnd, actor, kind);
   }
-  for (const p of pieces) {
-    if (p.kind === 'same' || p.move) emit();
-    if (p.kind !== 'add') a += p.text.length;
-    if (p.kind !== 'remove') b += p.text.length;
-    if (p.kind === 'same') {
-      startA = a;
-      startB = b;
-    }
-    if (p.move) emit(true);
-  }
-  emit();
   // A later version supersedes all unconfirmed candidates, including undone edits.
   docs.db
     .prepare("UPDATE edit_events SET decision='superseded' WHERE version=? AND decision='pending'")

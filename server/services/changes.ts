@@ -77,6 +77,33 @@ export function changes(a: string, b: string) {
   flush();
   return { pieces, coarse };
 }
+export type Hunk = { oldStart: number; oldEnd: number; newStart: number; newEnd: number; move: boolean };
+// Consecutive removals and additions form one edit. Moved lines stand on their own.
+export function hunks(a: string, b: string) {
+  const { pieces, coarse } = changes(a, b);
+  const list: Hunk[] = [];
+  let x = 0,
+    y = 0,
+    startX = 0,
+    startY = 0;
+  function emit(move = false) {
+    if (x > startX || y > startY) list.push({ oldStart: startX, oldEnd: x, newStart: startY, newEnd: y, move });
+    startX = x;
+    startY = y;
+  }
+  for (const p of pieces) {
+    if (p.kind === 'same' || p.move) emit();
+    if (p.kind !== 'add') x += p.text.length;
+    if (p.kind !== 'remove') y += p.text.length;
+    if (p.kind === 'same') {
+      startX = x;
+      startY = y;
+    }
+    if (p.move) emit(true);
+  }
+  emit();
+  return { list, coarse };
+}
 export function compareVersions(docs: Documents, id: string, data: Fields) {
   const a = getVersion(docs.db, string(data.from)),
     b = getVersion(docs.db, string(data.to));
