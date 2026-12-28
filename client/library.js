@@ -1,7 +1,9 @@
 'use strict';
 // 「我的文章」. Filters survive a refresh, so changing one row never loses the author's place.
 const Shelf = (() => {
+  // 'all', 'blank', 'legacy' or the id of a genre. They are all categories of the same list.
   let view = 'all',
+    managing = false,
     counter = 0,
     settled = Promise.resolve(),
     shown = [],
@@ -13,7 +15,7 @@ const Shelf = (() => {
     skipped = new Set();
   let round = 0;
   const legacy = 'legacy';
-  const filters = { query: '', genre: '', status: '' };
+  const filters = { query: '', status: '' };
   const articles = () => state.documents.filter((d) => d.area === 'library');
   const byId = (id) => state.documents.find((d) => d.id === id);
   const unreviewed = () => articles().filter((d) => d.genre_basis === legacy);
@@ -24,34 +26,34 @@ const Shelf = (() => {
     `<option value="${esc(value)}" ${filters[name] === value ? 'selected' : ''}>${esc(label)}</option>`;
 
   function render() {
-    const used = state.genres.filter((g) => g.count);
+    if (managing) return catalogue();
     const waiting = unreviewed().length;
-    if (filters.genre === legacy ? !waiting : !used.some((g) => g.id === filters.genre)) filters.genre = '';
-    const tab = (key, label) =>
-      `<button type="button" data-act="shelf-view" data-value="${key}" aria-current="${view === key}">${label}</button>`;
+    const known = ['all', 'blank'].includes(view) || (view === legacy ? waiting : state.genres.some((g) => g.id === view));
+    if (!known) view = 'all';
+    const tab = (key, label, count) =>
+      `<button type="button" data-act="shelf-view" data-value="${esc(key)}" aria-current="${view === key}">${esc(label)} <span>${count}</span></button>`;
+    // An open category stays in place when its last article moves away, so the change can be undone there.
+    const used = state.genres.filter((g) => g.count || g.id === view);
     return (
       heading(
         '上传自己的原稿，在本机整理写法与素材。',
         button('import', '导入文件') + button('new', '＋  添加文章', '', 'primary'),
       ) +
-      `<div class="shelf-tabs">${tab('all', '全部文章 ' + articles().length)}${tab('blank', '未分类 ' + unclassified().length)}${tab('genres', '体裁管理')}</div>${
-        view === 'genres'
-          ? catalogue()
-          : `${waiting && view === 'all' && filters.genre !== legacy ? `<div class="note">${waiting} 篇沿用升级前的旧分类，还没有复核。 ${b('review', '逐篇或批量复核', '', 'link')}</div>` : ''}
+      `<div class="shelf-bar"><div class="shelf-tabs" role="group" aria-label="文章分类">${tab('all', '全部文章', articles().length)}${tab('blank', '未分类', unclassified().length)}${used.map((g) => tab(g.id, g.name, g.count)).join('')}${waiting ? tab(legacy, '旧分类待复核', waiting) : ''}</div>
+      <button type="button" class="link shelf-manage" data-act="shelf-manage"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7h9M18 7h3M3 17h3M12 17h9"/><circle cx="15" cy="7" r="3"/><circle cx="9" cy="17" r="3"/></svg>体裁管理</button></div>
+      ${waiting && view === 'all' ? `<div class="note">${waiting} 篇沿用升级前的旧分类，还没有复核。 ${b('view', '逐篇或批量复核', legacy, 'link')}</div>` : ''}
       <div class="tools"><input type="search" id="query" value="${esc(filters.query)}" placeholder="搜索标题、标签或正文" aria-label="搜索文章">
-      ${view === 'blank' ? '' : `<select aria-label="筛选体裁" id="genre">${option('genre', '', '全部体裁')}${waiting ? option('genre', legacy, '旧分类，待复核 · ' + waiting) : ''}${used.map((g) => option('genre', g.id, g.name)).join('')}</select>`}
       <select id="status" aria-label="筛选状态">${option('status', '', '全部状态')}${option('status', '1', '已启用')}${option('status', '0', '已禁用')}</select><small id="total"></small></div><div id="batch"></div><div id="results"></div>`
-      }`
     );
   }
   function ready() {
-    for (const id of ['query', 'genre', 'status'])
+    for (const id of ['query', 'status'])
       if ($(id))
         $(id).oninput = () => {
           filters[id] = $(id).value;
           filter();
         };
-    settled = view === 'genres' ? Promise.resolve() : filter();
+    settled = managing ? Promise.resolve() : filter();
   }
   const styleLabel = (d) => {
     const names = d.styles.map((id) => state.profiles.find((p) => p.id === id)?.name).filter(Boolean);
@@ -115,12 +117,9 @@ const Shelf = (() => {
       return;
     }
     if (request !== counter || page !== 'library' || !$('results')) return;
-    const all = view === 'blank' ? unclassified() : articles();
+    const all = view === 'blank' ? unclassified() : view === legacy ? unreviewed() : articles().filter((d) => view === 'all' || d.genre_id === view);
     const docs = all.filter(
       (d) =>
-        (view === 'blank' ||
-          !filters.genre ||
-          (filters.genre === legacy ? d.genre_basis === legacy : d.genre_id === filters.genre)) &&
         (!filters.status || String(d.enabled) === filters.status) &&
         (matches.includes(d.id) || [d.title, d.tags, d.genre].join(' ').toLowerCase().includes(q)),
     );
@@ -136,7 +135,9 @@ const Shelf = (() => {
           button('new', '粘贴第一篇原稿', '', 'primary'),
         )
       : !all.length
-        ? empty('没有未分类的文章', '导入时留空体裁的文章会出现在这里。', b('view', '查看全部文章', 'all'))
+        ? view === 'blank'
+          ? empty('没有未分类的文章', '导入时留空体裁的文章会出现在这里。', b('view', '查看全部文章', 'all'))
+          : empty('这个分类里没有文章', '在文章下方的体裁栏选择后，文章会移到相应分类。', b('view', '查看全部文章', 'all'))
         : !docs.length
           ? '<p>没有符合条件的文章。</p>'
           : `<div class="list">${docs.map(row).join('')}</div>`;
@@ -166,15 +167,15 @@ const Shelf = (() => {
         }</div>`;
   }
   function catalogue() {
-    return `<div class="spread section-head"><p>改名不影响已有文章、偏好和草稿。归档后不再出现在选项中，可随时恢复。</p>${b('genre-new', '＋ 新建体裁', '', 'primary')}</div>
-      <section class="card">${[...state.genres]
+    return `${b('close', '‹ 返回我的文章', '', 'link shelf-back')}
+      <div class="spread"><div><h1>体裁管理</h1><p>改名不影响已有文章、偏好和草稿。归档后不再出现在选项中，可随时恢复。</p></div><div class="actions">${b('genre-new', '＋ 新建体裁', '', 'primary')}</div></div>
+      <section class="card genre-list">${[...state.genres]
         .sort((x, y) => x.archived - y.archived || y.count - x.count)
         .map(
           (g) => `<div class="decision spread" data-genre-row="${esc(g.id)}"><div class="row"><strong>${esc(g.name)}</strong>${g.count ? b('genre-open', g.count + ' 篇文章', g.id, 'link') : '<small>还没有文章</small>'}${g.archived ? tag('已归档', 'warn') : ''}</div>
         <div class="row">${b('genre-rename', '重命名', g.id, 'compact')}${g.archived ? b('genre-restore', '恢复', g.id, 'compact') : b('genre-archive', '归档', g.id, 'compact')}</div></div>`,
         )
-        .join('')}
-      <div class="decision"><strong>未分类</strong> <small>固定入口，共 ${unclassified().length} 篇，不能改名或删除。</small></div></section>`;
+        .join('')}</section>`;
   }
 
   // After a change the same control keeps the focus. A row that left the list hands it to the next one.
@@ -294,14 +295,19 @@ const Shelf = (() => {
       message(text);
     };
     switch (act) {
+      case 'manage':
+      case 'close':
+        managing = act === 'manage';
+        picked.clear();
+        await refresh();
+        scrollTo(0, 0);
+        return document.querySelector(managing ? '.shelf-back' : '.shelf-manage')?.focus({ preventScroll: true });
       case 'view':
+        managing = false;
         view = v;
         picked.clear();
         if (modal.open) modal.close();
         page = 'library';
-        return refresh();
-      case 'review':
-        filters.genre = legacy;
         return refresh();
       case 'undo':
         return takeBack();
@@ -342,9 +348,7 @@ const Shelf = (() => {
           '已确认沿用原体裁',
         );
       case 'genre-open':
-        view = 'all';
-        filters.genre = v;
-        return refresh();
+        return handle('view', v);
       case 'genre-new':
         return newGenre(async (g) => {
           await refresh();
@@ -392,5 +396,5 @@ const Shelf = (() => {
       run(() => setGenre(genre ? [genre] : [...picked], value));
     }
   });
-  return { render, ready, handle, members };
+  return { render, ready, handle, members, leave: () => (managing = false) };
 })();

@@ -81,9 +81,9 @@ test('本机文库 · 导入、证据、编辑、重启、排除、删除及窄�
     await see('1 篇文章');
     await page.fill('#query', '');
     await see('3 篇文章');
-    await page.selectOption('#genre', { label: '技术随笔' });
+    await click('技术随笔 1');
     await see('1 篇文章');
-    await page.selectOption('#genre', '');
+    await click('全部文章 3');
     await see('3 篇文章');
     await shot('library-desktop');
     await click('实验记录');

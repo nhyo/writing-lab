@@ -478,6 +478,7 @@ document.addEventListener('click', (e) => {
     if (nav) {
       $('notice').textContent = '';
       page = nav;
+      Shelf.leave();
       await refresh();
       return;
     }

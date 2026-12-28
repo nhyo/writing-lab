@@ -213,6 +213,7 @@ test('F04 体裁管理中新建、改名、归档前看影响并恢复', async (
   await click('确认归档');
   await see('已归档，可随时恢复');
   await shot('genre-catalogue');
+  await click('‹ 返回我的文章');
   await click('全部文章 1');
   const select = page.getByLabel('《雨夜》的体裁');
   assert.equal(await select.locator('option:checked').textContent(), '随笔');
@@ -223,10 +224,46 @@ test('F04 体裁管理中新建、改名、归档前看影响并恢复', async (
   await row('随笔').getByRole('button', { name: '恢复' }).click();
   await see('已恢复「随笔」');
   await row('随笔').getByRole('button', { name: '1 篇文章' }).click();
+  // 直接进入该体裁的分类。改走最后一篇后分类仍在，可以撤销。
+  const tab = (name) => page.locator('.shelf-tabs').getByRole('button', { name, exact: true });
+  assert.equal(await tab('随笔 1').getAttribute('aria-current'), 'true');
   await see('1 篇文章');
+  await page.getByLabel('《雨夜》的体裁').selectOption('');
+  await see('这个分类里没有文章');
+  await tab('随笔 0').waitFor();
+  await click('撤销');
+  await tab('随笔 1').waitFor();
+  await page.locator('.entry', { hasText: '雨夜' }).waitFor();
   await page.setViewportSize({ width: 360, height: 780 });
   await click('体裁管理');
   await fits();
+  await shot('genre-catalogue-mobile');
+  // 从导航回到文章列表，仍停在原来的分类。
+  await click('我的文章');
+  assert.equal(await tab('随笔 1').getAttribute('aria-current'), 'true');
+});
+
+test('分类栏并列显示全部、未分类与各体裁，多个体裁自动换行', async (t) => {
+  const names = ['散文随笔', '实验报告', '技术笔记', '读书笔记', '个人日记', '书信邮件', '观点评论', '学术论文'];
+  const { page, click, fits, shot } = await open(t, {
+    seed: (docs) => {
+      names.forEach((genre, i) => docs.import({ title: '文章' + i, body: `这是第${i}篇文章。雨已经停了。`, genre }));
+      docs.import({ title: '没有体裁', body: '这一篇还没有体裁。' });
+    },
+  });
+  const tabs = page.locator('.shelf-tabs button');
+  assert.deepEqual((await tabs.allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')).sort(), ['全部文章 9', '未分类 1', ...names.map((n) => n + ' 1')].sort());
+  await click('读书笔记 1');
+  assert.deepEqual(await page.locator('.entry .title').allInnerTexts(), ['文章3']);
+  await page.fill('#query', '文章4');
+  await page.getByText('没有符合条件的文章').waitFor();
+  await page.fill('#query', '');
+  await page.locator('.entry').waitFor();
+  await fits();
+  await shot('shelf-tabs');
+  await page.setViewportSize({ width: 360, height: 780 });
+  await fits();
+  await shot('shelf-tabs-mobile');
 });
 
 test('F06 未分类页一次点击确认，撤销、改选、新建和跳过，旧建议不覆盖新选择', async (t) => {
