@@ -19,6 +19,7 @@ const StyleLab = (() => {
   const alternatives = () => profiles().filter((p) => p.id !== id && p.samples.length);
   const save = async (data) => {
     const result = await api('style/change', { profile: id, token: view?.token, ...data });
+    if (result.unproven) return unproven(data, result.unproven);
     if (result.near) return overlap(data, result.near);
     id = result.id;
     if (modal.open) modal.close();
@@ -26,6 +27,14 @@ const StyleLab = (() => {
     const undo = ['status', 'edit', 'adopt', 'reject', 'merge'].includes(data.action) && view?.decided.find((x) => x.undoable);
     message('已更新档案', undo ? ' ' + b('undo', '撤销', undo.id, 'compact') : '');
   };
+  function unproven(data, { articles }) {
+    pending = data;
+    panel(
+      '还没有其他文章支持',
+      `<p>这条规则由模型提取，目前的支持都来自当时发送的文章。${articles ? `另有 ${articles} 篇没有参与提取，可以先逐篇核对，看规则是否同样成立。` : '本风格的文章都参与了提取，加入新文章后才能检验。'}</p>
+ <div class="actions">${articles ? b('reviews', '逐篇核对', data.rule, 'primary') : ''}${b('accept', '仍然启用', '', articles ? '' : 'primary')}${button('close', '取消')}</div>`,
+    );
+  }
   // The author chooses before two instructions on one subject are both sent to the model.
   let pending;
   function overlap(data, near) {
@@ -193,12 +202,16 @@ const StyleLab = (() => {
     // A preference or a later rule under the same topic is sent instead of this one.
     const over = r.active && view.choices.find((c) => c.topic === r.topic && c.id !== r.rule_id);
     const open = r.status !== 'disabled';
+    const like = view.resembling.find((x) => x.rule === r.rule_id);
+    const twin = like && view.rules.find((x) => x.rule_id === like.other);
     return `<section class="card" data-rule="${r.rule_id}">
  <div class="spread"><h2>${esc(r.statement)}</h2><div class="row">${tag(r.topic)}${tag(r.active ? '已启用' : r.status === 'confirmed' ? '缺少支持，已退出' : statuses[r.status], r.active ? 'good' : 'warn')}${over ? tag('同主题的' + over.source + '优先', 'warn') : ''}</div></div>
- <p>${esc(r.advice)} · ${r.method === 'question' ? '首句字面检查' : r.learned ? '从修改中归纳，每份稿件一票' : r.template ? '自动发现，逐篇判断' : r.extracted ? '模型提取' : '作者归纳'} · 第 ${r.revision} 版</p>
+ <p>${esc(r.advice)} · ${r.method === 'question' ? '首句字面检查' : r.learned ? '从修改中归纳，每份稿件一票' : r.template ? (r.extracted ? '模型提取，本机逐篇判断' : '自动发现，逐篇判断') : r.extracted ? '模型提取' : '作者归纳'} · 第 ${r.revision} 版</p>
  <div class="row rule-counts">${Object.entries(verdicts)
    .map(([k, v]) => b('reviews', v + ' ' + r.counts[k], r.rule_id + ',' + k))
    .join('')}</div>
+ ${r.held ? `<p>未参与提取的文章　${r.held.support} 支持 · ${r.held.counter} 反例 · ${r.held.unknown} 待核对</p>` : ''}
+ ${twin ? `<div class="note">与「${esc(twin.statement)}」相近。 ${b('merge', '合并到这条', [r.rule_id, twin.rule_id].join(','), 'link')}</div>` : ''}
  <div class="actions">${b('reviews', '逐篇复核', r.rule_id, 'primary')}${r.counts.support && !r.active ? b('confirm', '确认规则', r.rule_id) : ''}${b('edit', '改写', r.rule_id)}${open && view.rules.some((x) => x !== r && x.status !== 'disabled') ? b('merge', '合并…', r.rule_id) : ''}${open ? b('disable', '停用', r.rule_id) : ''}</div>
  <details><summary>规则版本</summary>${view.versions
    .filter((x) => x.rule_id === r.rule_id)
@@ -390,7 +403,7 @@ const StyleLab = (() => {
           .filter((x) => !k || x.verdict === k)
           .map(
             (x) => `<div class="piece">
- <div class="spread"><h3>${esc(x.title)}</h3>${tag(verdicts[x.verdict], x.verdict === 'support' ? 'good' : 'warn')}</div>
+ <div class="spread"><h3>${esc(x.title)}</h3><div class="row">${r.held ? tag(x.sent ? '参与提取' : '用于检验') : ''}${tag(verdicts[x.verdict], x.verdict === 'support' ? 'good' : 'warn')}</div></div>
  <p>${x.manual ? (r.extracted ? '证据标注' : '人工复核') : '本机检查'} · ${esc(x.reason)}</p>
  ${x.marks.map((m) => `<p>${button('source', verdicts[m.verdict] + ' · 定位原句', [x.id, x.version, m.segment].join(','), 'link')} ${esc(m.reason)} ${x.manual ? b('clear', '移除标注', r.rule_id + ',' + m.segment, 'compact') : ''}</p>`).join('')}
  ${x.pairs ? edited(x) : ''}
@@ -508,6 +521,8 @@ const StyleLab = (() => {
         return save({ action: 'undo', decision: Number(v) });
       case 'replace':
         return save({ ...pending, replace: v.split(','), keep: true });
+      case 'accept':
+        return save({ ...pending, accept: true });
       case 'keep':
         return save({ ...pending, keep: true });
       case 'merge': {

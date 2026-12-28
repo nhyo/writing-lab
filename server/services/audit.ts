@@ -30,6 +30,9 @@ const base = (id: string) => id.replace(/^edit\//u, '');
 const changesOf = (e: Entry) => JSON.parse(e.changes) as Change[];
 const current = (view: Decisions, id: string) => view.rules.find((r) => r.rule_id === id);
 
+export const rejectedTemplates = (db: DatabaseSync, p: Profile) =>
+  entries(db, p).flatMap((e) => (e.action === 'reject' ? [base(e.template!)] : []));
+
 // Only the newest decision can be undone, and only while its rules are as it left them.
 export function log(db: DatabaseSync, p: Profile, view: Decisions) {
   return entries(db, p)
@@ -85,7 +88,7 @@ export function proposals(db: DatabaseSync, p: Profile, view: Decisions, samples
     if (own && own.status !== 'candidate') return [];
     const { counts, reviews } = judge(
       db,
-      { ...s, rule_id: '', method: 'manual', extracted: 0, template: s.id, bound: s.limit, learned: null, revision: 0, status: 'candidate', created: '' },
+      { ...s, rule_id: '', method: 'manual', extracted: 0, template: s.id, bound: s.limit, learned: null, run: null, revision: 0, status: 'candidate', created: '' },
       samples,
     );
     // A rejected proposal returns only with clearly more evidence than the author has already seen.
@@ -183,7 +186,7 @@ export function decide(
   samples: Sample[],
   drafts: () => Sample[],
   data: Fields,
-): Overlap[] | undefined {
+): { near?: Overlap[]; unproven?: { articles: number } } | undefined {
   if (data.action === 'undo') return void undo(db, p, view, data.decision);
   if (data.action === 'merge') return void merge(db, p, view, samples, data);
   const fresh = data.action === 'adopt' || data.action === 'reject';
@@ -218,12 +221,14 @@ export function decide(
   if (confirm) {
     ensure(kept, '观察描述已改，请先保存为候选并核对证据');
     ensure(old.counts.support > 0, '至少需要一篇支持文章或稿件');
+    // The sentences a model quoted always fit its own rule. Only other articles can test it.
+    if (r?.held && !r.held.support && data.accept !== true) return { unproven: { articles: samples.length - r.reviews.filter((x) => x.sent).length } };
     const found = overlaps(view, p, text.topic, r?.rule_id);
     const replace = Array.isArray(data.replace) ? data.replace : [];
     ensure(replace.every((id) => found.some((x) => x.rule === id)), '相近的规则已变化，请刷新后重试');
     const open = found.filter((x) => !x.rule || !replace.includes(x.rule));
     // Two rules under one name cannot both apply, so keeping both is not offered for them.
-    if (open.length && (data.keep !== true || open.some((x) => x.same))) return open;
+    if (open.length && (data.keep !== true || open.some((x) => x.same))) return { near: open };
     for (const id of replace as string[]) {
       const other = current(view, id)!;
       appendRule(db, { ...other, status: 'disabled' }, other.revision + 1, other.revision);

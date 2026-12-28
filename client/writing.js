@@ -324,7 +324,7 @@ const Writer = (() => {
         : '';
     if (purpose === 'rules' && !options.sources.length) return header + into + noRuleSources();
     return `${header}${into}
- <p>${purpose === 'draft' ? '默认推荐适用的写法、相关事实和少量同体裁范例。其他体裁的范例需手动勾选，全部只供写法参考。' : '手选允许提取的完整原句。提取只发送以下选中原句，不发送任务要求。返回的候选需另行确认。'}</p>
+ <p>${purpose === 'draft' ? '默认推荐适用的写法、相关事实和少量同体裁范例。其他体裁的范例需手动勾选，全部只供写法参考。' : '手选允许提取的完整原句。提取只发送以下选中原句，不发送任务要求。返回的候选需另行确认。'}${purpose === 'rules' ? '建议留出几篇文章不勾选，提取后用来检验规则是否同样成立。' : ''}</p>
  ${options.warnings.map((w) => `<div class="note">${esc(w)}</div>`).join('')}
  ${groups
    .map((kind) => {

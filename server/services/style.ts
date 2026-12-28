@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { transaction } from '../db/connection';
 import { rows, string, digest, ensure, type Fields } from './common';
 import { decide, log, proposals } from './audit';
+import { resembling } from './intake';
 import { decisions, required, revise } from './decisions';
 import { getGenre } from './genres';
 import { createStyle, getStyle, memberStates } from './profiles';
@@ -81,7 +82,7 @@ function habits(db: DatabaseSync, current: Sample[], focus: string) {
   };
 }
 
-const comparable = (db: DatabaseSync, current: Sample[]) => nearest(references(db), current, enough.reference).list;
+export const comparable = (db: DatabaseSync, current: Sample[]) => nearest(references(db), current, enough.reference).list;
 
 export function styleView(db: DatabaseSync, data: Fields) {
   const genre = string(data.genre) ? getGenre(db, string(data.genre)).id : null;
@@ -91,7 +92,7 @@ export function styleView(db: DatabaseSync, data: Fields) {
     without = string(data.without),
     snapshot = string(data.snapshot);
   ensure([other, without, snapshot].filter(Boolean).length <= 1);
-  const base = { profile: p, members: memberStates(db, p.id), token, snapshots: snaps, decided: done, omitted: all.length - current.length };
+  const base = { profile: p, members: memberStates(db, p.id), token, snapshots: snaps, decided: done, resembling: resembling(view), omitted: all.length - current.length };
   if (snapshot) {
     const old = previous(db, p, all, view, snapshot);
     return {
@@ -158,8 +159,8 @@ export function styleChange(db: DatabaseSync, data: Fields) {
     else if (data.action === 'reset')
       db.prepare('DELETE FROM style_omissions WHERE profile_id=?').run(p.id);
     else if (['status', 'edit', 'adopt', 'reject', 'merge', 'undo'].includes(String(data.action))) {
-      const near = decide(db, p, view, current, () => comparable(db, current), data);
-      if (near) return { id: p.id, near };
+      const ask = decide(db, p, view, current, () => comparable(db, current), data);
+      if (ask) return { id: p.id, ...ask };
     } else revise(db, p, current, view, data);
     return { id: p.id };
   });

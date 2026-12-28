@@ -17,6 +17,8 @@ type Rule = {
   bound: number | null;
   // The template of a rule that was learned from edits instead of articles.
   learned: string | null;
+  // The request that produced an extracted rule.
+  run: string | null;
   rule_id: string;
   method: 'manual' | 'question';
   revision: number;
@@ -52,7 +54,8 @@ export function history(db: DatabaseSync, p: Profile) {
   const versions = rows<Rule>(
     db,
     `SELECT v.*,r.method,EXISTS(SELECT 1 FROM extracted_rules e WHERE e.rule_id=r.id) extracted,
-      t.template,t.bound,l.template learned FROM style_rules r JOIN style_rule_versions v ON v.rule_id=r.id LEFT JOIN rule_templates t ON t.rule_id=r.id
+      t.template,t.bound,l.template learned,
+      (SELECT e.run_id FROM extracted_rules e WHERE e.rule_id=r.id) run FROM style_rules r JOIN style_rule_versions v ON v.rule_id=r.id LEFT JOIN rule_templates t ON t.rule_id=r.id
       LEFT JOIN rule_edits l ON l.rule_id=r.id
  WHERE r.profile_id=? ORDER BY v.rowid DESC`,
     p.id,
@@ -130,7 +133,7 @@ export function preferenceByRef(db: DatabaseSync, ref: string) {
 export function judge(db: DatabaseSync, rule: Rule, samples: Sample[], style = '') {
   if (rule.learned) {
     const found = reviewEdits(manuscripts(db, style), rule.learned);
-    return { ...rule, ...found, active: rule.status === 'confirmed' && found.counts.support > 0 };
+    return { ...rule, ...found, held: null, active: rule.status === 'confirmed' && found.counts.support > 0 };
   }
   const evidence = rows<Evidence>(
     db,
@@ -139,6 +142,11 @@ export function judge(db: DatabaseSync, rule: Rule, samples: Sample[], style = '
     rule.revision,
   );
   const counts = { support: 0, counter: 0, unknown: 0 };
+  // Articles whose sentences were sent cannot confirm what the model read out of them.
+  const sent = rule.run
+    ? new Set(rows<{ version_id: string }>(db, 'SELECT DISTINCT version_id FROM writing_sources WHERE run_id=? AND version_id IS NOT NULL', rule.run).map((x) => x.version_id))
+    : null;
+  const held = sent && { support: 0, counter: 0, unknown: 0 };
   const reviews = samples.map((s) => {
     const marks = evidence.filter((e) => s.obs.some((x) => x.segment === e.segment));
     const manual = marks.length > 0;
@@ -152,19 +160,21 @@ export function judge(db: DatabaseSync, rule: Rule, samples: Sample[], style = '
     const auto = !manual && rule.template ? check(rule.template, rule.bound!, s) : null;
     if (auto) {
       counts[auto.verdict]++;
+      if (held && !sent.has(s.version)) held[auto.verdict]++;
       const { verdict, reason } = auto;
       const shown = auto.lines.map(({ segment }) => ({ segment, verdict, reason: '' }));
-      return { id: s.id, title: s.title, version: s.version, verdict, manual, reason, marks: shown };
+      return { id: s.id, title: s.title, version: s.version, verdict, manual, reason, marks: shown, sent: sent?.has(s.version) };
     }
     const conflict = new Set(marks.map((m) => m.verdict)).size > 1;
     const verdict = conflict ? 'unknown' : (marks[0]?.verdict ?? 'unknown');
     counts[verdict]++;
+    if (held && !sent.has(s.version)) held[verdict]++;
     const reason = conflict
       ? '同篇标注不一致，待复核'
       : (marks[0]?.reason ?? (rule.method === 'manual' ? '尚未标注' : '首句未获准参与分析'));
-    return { id: s.id, title: s.title, version: s.version, verdict, manual, reason, marks };
+    return { id: s.id, title: s.title, version: s.version, verdict, manual, reason, marks, sent: sent?.has(s.version) };
   });
-  return { ...rule, counts, reviews, active: rule.status === 'confirmed' && counts.support > 0 };
+  return { ...rule, counts, held, reviews, active: rule.status === 'confirmed' && counts.support > 0 };
 }
 
 export function decisions(

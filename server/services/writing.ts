@@ -239,7 +239,7 @@ export class Writing {
         comparison: p.comparison,
         thinking: p.request.thinking?.type ?? 'default',
         baseUrl: this.provider.baseUrl,
-        promptVersion: 1,
+        promptVersion: purpose === 'rules' ? 2 : 1,
         experiment: p.experiment,
         control: p.control,
         temperature: p.request.temperature,
@@ -284,16 +284,14 @@ export class Writing {
         const output = purpose === 'draft' ? this.archive(id, active.current, result.content) : null;
         const summary = output
           ? active.span ? '局部建议已保存，正文未改动' : '首稿已保存，待作者核对'
-          : '已提取 ' +
-            extract(
+          : extract(
               this.docs,
               id,
               active.style,
               purpose as 'rules' | 'facts',
               active.sources,
               result.content,
-            ) +
-            ' 条候选';
+            );
         this.db.prepare("UPDATE writing_runs SET state='done',summary=? WHERE id=?").run(summary, id);
         return { output, summary };
       });
