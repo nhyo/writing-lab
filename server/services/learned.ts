@@ -15,7 +15,7 @@ function votesOf(rounds: Row[]) {
   let votes = known.get(key);
   if (!votes) {
     votes = castVotes(rounds.map((r) => ({ before: r.before, after: r.after, ranges: JSON.parse(r.ranges), pasted: JSON.parse(r.pasted) })));
-    if (known.size >= 200) known.delete(known.keys().next().value!);
+    if (known.size >= 1000) known.delete(known.keys().next().value!);
     known.set(key, votes);
   }
   return votes;
@@ -35,8 +35,8 @@ function grouped(db: DatabaseSync, style: string | null) {
     .sort((a, b) => a.rounds.at(-1)!.seq - b.rounds.at(-1)!.seq);
 }
 export const manuscripts = (db: DatabaseSync, style: string): Manuscript[] =>
+  // A rule that works leaves nothing to correct, so its support must not run out as drafts add up.
   grouped(db, style)
-    .slice(-30)
     .map(({ rounds, card }) => ({ id: rounds[0].task_id, title: card.topic, last: rounds.at(-1)!.created, votes: votesOf(rounds) }));
 export const unassigned = (db: DatabaseSync) => grouped(db, null).length;
 

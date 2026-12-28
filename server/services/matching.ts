@@ -146,7 +146,9 @@ export function match(docs: Documents, card: Target, purpose: Purpose) {
   const view = ctx?.view ?? decisions(db, { id: '', language: 'zh-CN', name: '' }, [], card.genreId);
   for (const c of view.choices) {
     const rule = view.rules.find((r) => r.rule_id === c.id && c.source === '归纳');
-    const deps = rule?.reviews.filter((x) => x.verdict === 'support') ?? [];
+    // Rules about rare wording have no sentence to point at, and those learned from edits no article.
+    const deps = rule && !rule.learned ? rule.reviews.filter((x) => x.verdict === 'support') : [];
+    const shown = deps.find((x) => x.marks.length) ?? deps[0];
     sources.push({
       key: 'advice/' + JSON.stringify([c.topic, c.id, c.revision]),
       kind: 'advice',
@@ -159,9 +161,9 @@ export function match(docs: Documents, card: Target, purpose: Purpose) {
       revision: c.revision,
       preference: rule ? undefined : JSON.stringify([c.scope, c.id, c.topic, c.revision]),
       dependencies: rule ? samples.map((s) => s.job) : [],
-      document: deps[0]?.id,
-      version: deps[0]?.version,
-      segment: deps[0]?.marks[0].segment,
+      document: shown?.id,
+      version: shown?.version,
+      segment: shown?.marks[0]?.segment,
     });
   }
   if (samples.length >= 2)

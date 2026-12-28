@@ -17,7 +17,7 @@ const closes = (s: string) => /[。！？!?\n]/u.test(s);
 // Adding or dropping a whole sentence is a decision about content, not about how to phrase it.
 const whole = (e: Edit) => (!e.before.trim() && e.after.trim().length >= 6 && closes(e.after)) || (!e.after.trim() && e.before.trim().length >= 6 && closes(e.before));
 
-function apply(text: string, edits: Edit[], from = 0, to = text.length) {
+export function apply(text: string, edits: Edit[], from = 0, to = text.length) {
   let out = '',
     at = from;
   for (const e of edits) {
@@ -31,6 +31,24 @@ function apply(text: string, edits: Edit[], from = 0, to = text.length) {
 function lengths(text: string) {
   const list = lab.parse(text).sentences;
   return { mean: list.reduce((n, s) => n + s.words.length, 0) / (list.length || 1), size: list.length };
+}
+// Several small changes to the first or last sentence are shown as one, so that it reads as written.
+export function around(text: string, edits: Edit[], end: boolean): Pair[] {
+  const list = lab.parse(text).sentences;
+  const s = list.at(end ? -1 : 0);
+  if (!s) return [];
+  let [from, to] = end ? [s.start, text.length] : [0, s.start + s.text.length];
+  for (const { at: [a, b] } of edits) if (a <= to && b >= from) [from, to] = [Math.min(from, a), Math.max(to, b)];
+  const near = edits.filter(({ at: [a, b] }) => a >= from && b <= to);
+  let after = '',
+    at = from;
+  for (const e of near) {
+    after += text.slice(at, e.at[0]) + e.after;
+    at = e.at[1];
+  }
+  after += text.slice(at, to);
+  const left = text.slice(Math.max(0, from - 24), from).split('\n').pop()!;
+  return near.length ? [{ before: text.slice(from, to), after, left, right: text.slice(to, to + 24).split('\n')[0] }] : [];
 }
 const question = (text: string) => /[？?][”"」』）)]*\s*$/u.test(text);
 
@@ -61,7 +79,7 @@ export function castVotes(rounds: Round[]): Record<string, Vote> {
     const end = apply(r.before, usable);
     if (question(r.before) !== question(end)) {
       closing = question(end) ? 1 : -1;
-      total.closeQuestion.pairs.push(show(usable.at(-1)!));
+      total.closeQuestion.pairs.push(...around(r.before, usable, true));
     }
   }
   const out: Record<string, Vote> = {};

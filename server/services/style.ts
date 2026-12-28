@@ -10,6 +10,7 @@ import { samplesFor } from './samples';
 import { describe, type Sample } from './statistics';
 import { baseline, enough } from './baseline';
 import { manuscripts, unassigned } from './learned';
+import { usage } from './usage';
 import { recent } from './votes';
 import { nearest, references } from './references';
 import { previous, restore, saveSnapshot, snapshots } from './snapshots';
@@ -136,6 +137,7 @@ export function styleView(db: DatabaseSync, data: Fields) {
     const drafts = comparable(db, current);
     return { list: proposals(db, p, view, current, drafts), articles: current.length, drafts: drafts.length, limits: enough, edits: { count: manuscripts(db, p.id).length, unassigned: unassigned(db), ...recent }, token };
   }
+  if (data.usage) return { list: usage(db, view.rules, comparable(db, current)), token };
   if (data.topic)
     return {
       choices: decisions(db, p, current, genre, { topic: required(data.topic), advice: required(data.advice) })

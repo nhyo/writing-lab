@@ -5,6 +5,7 @@ const StyleLab = (() => {
     view,
     habits,
     found,
+    used,
     tab = '统计概览';
   const tabs = ['统计概览', '稳定特征', '规则与反例', '我的偏好', '来源与快照'];
   const statuses = { candidate: '待确认', confirmed: '已确认', disabled: '已停用' };
@@ -59,7 +60,7 @@ const StyleLab = (() => {
   }
   async function loadTab() {
     habits = view?.samples.length && tab === '稳定特征' ? await read({ habits: '1' }) : null;
-    found = view && tab === '规则与反例' ? await read({ suggest: '1' }) : null;
+    [found, used] = view && tab === '规则与反例' ? await Promise.all([read({ suggest: '1' }), read({ usage: '1' })]) : [];
   }
   function draw() {
     const top = heading(
@@ -198,6 +199,41 @@ const StyleLab = (() => {
    )
    .join('') || '<p>暂时没有新的候选。</p>'}</section>`;
   }
+  const follows = { yes: ['遵守', 'good'], no: ['没有遵守', 'warn'], unknown: ['未判断', ''] };
+  const outcomes = {
+    same: ['未改动这种写法', 'good'],
+    back: ['被你改掉', 'warn'],
+    more: ['你继续这样改', ''],
+    unknown: ['有修改，需自行判断', ''],
+    open: ['修改待整理', ''],
+    none: ['没有修改记录', ''],
+  };
+  const hint = (h) =>
+    h.kind === 'back'
+      ? `最近整理的 ${h.of} 份稿件中，有 ${h.count} 份把这种写法改掉了。可以改写或停用这条规则。`
+      : `最近判断的 ${h.of} 份初稿中，有 ${h.count} 份没有遵守。可以把建议改得更具体。`;
+  function usageLine(r) {
+    const u = used?.list.find((x) => x.rule === r.rule_id);
+    if (!u) return r.active ? '<p>还没有用于起草。</p>' : '';
+    return `<p>用于 ${u.total} 份稿件${u.checkable ? `　${u.yes} 份遵守 · ${u.no} 份没有遵守 · ${u.back} 份被你改掉` : ''}　${b('used', '使用记录', r.rule_id, 'link')}</p>
+ ${u.hints.map((h) => `<div class="note">${hint(h)}</div>`).join('')}`;
+  }
+  function usagePanel(r, u) {
+    panel(
+      '使用记录 · ' + r.statement,
+      `<p>${u.checkable ? '“遵守”只看模型初稿的写法，“改掉”只看你整理过的表达修改。这里只作提示，不会自动停用规则。' : '程序无法判断这类写法，可对照初稿和修改自行核对。'}</p>
+ ${u.items
+   .map(
+     (x) => `<div class="piece"><div class="spread"><h3>${esc(x.title)}</h3><div class="row">${u.checkable ? tag(...follows[x.followed]) : ''}${tag(...outcomes[x.changed])}</div></div>
+ <p>${stamp(x.created)} · 使用第 ${x.revision} 版${x.runs > 1 ? ` · 起草 ${x.runs} 次，按最近一次完整初稿判断` : ''}${u.checkable ? ' · ' + esc(x.why) : ''}</p>
+ ${x.version ? `<p>${button('source', '查看模型初稿', [x.document, x.version].join(','), 'link')}</p>` : ''}
+ ${x.changed === 'open' ? '<p>在写作台的“我的修改”中整理后才会计入。</p>' : ''}
+ ${edited(x)}</div>`,
+   )
+   .join('')}
+ ${u.total > u.items.length ? `<p>共 ${u.total} 份，列出并统计最近 ${u.items.length} 份。</p>` : ''}`,
+    );
+  }
   function ruleCard(r) {
     // A preference or a later rule under the same topic is sent instead of this one.
     const over = r.active && view.choices.find((c) => c.topic === r.topic && c.id !== r.rule_id);
@@ -212,6 +248,7 @@ const StyleLab = (() => {
    .join('')}</div>
  ${r.held ? `<p>未参与提取的文章　${r.held.support} 支持 · ${r.held.counter} 反例 · ${r.held.unknown} 待核对</p>` : ''}
  ${twin ? `<div class="note">与「${esc(twin.statement)}」相近。 ${b('merge', '合并到这条', [r.rule_id, twin.rule_id].join(','), 'link')}</div>` : ''}
+ ${usageLine(r)}
  <div class="actions">${b('reviews', '逐篇复核', r.rule_id, 'primary')}${r.counts.support && !r.active ? b('confirm', '确认规则', r.rule_id) : ''}${b('edit', '改写', r.rule_id)}${open && view.rules.some((x) => x !== r && x.status !== 'disabled') ? b('merge', '合并…', r.rule_id) : ''}${open ? b('disable', '停用', r.rule_id) : ''}</div>
  <details><summary>规则版本</summary>${view.versions
    .filter((x) => x.rule_id === r.rule_id)
@@ -507,6 +544,8 @@ const StyleLab = (() => {
           '计算方法',
           `<p>汉字逐字计，拉丁字母和数字连续串沿用原引擎分词。每个有效行是一段，只计算获准的原句。短句最多 15 个单位。</p><p>每篇先计算比例或频率，再按篇取平均。句长标准差采用总体公式。标点逐个计数，语气词等只做字面匹配。</p><p>重复表达在连续汉字中取 4–8 字片段，保留至少两篇都出现的片段，优先展示覆盖篇数多的前 12 项。</p>`,
         );
+      case 'used':
+        return usagePanel(r, used.list.find((x) => x.rule === v));
       case 'found':
         return reviews(found.list.find((x) => x.id === v));
       case 'adopt':

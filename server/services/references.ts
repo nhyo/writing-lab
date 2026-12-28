@@ -21,25 +21,19 @@ export function references(db: DatabaseSync): Sample[] {
      ORDER BY r.rowid DESC LIMIT 40`,
   );
   return list.flatMap((d) => {
-    const parsed = lab.parse(d.body);
-    if (parsed.count < shortest || parsed.lang !== 'zh') return [];
-    const input = parsed.sentences.map((s) => ({ id: String(s.id), ordinal: s.id, start: s.start, end: s.start + s.text.length }));
-    const result = measure(d.body, input as Parameters<typeof measure>[1]);
-    if (!result) return [];
-    return [
-      {
-        id: d.id,
-        version: d.version,
-        title: d.title,
-        genre: d.genre,
-        genreName: d.genreName ?? '',
-        job: '',
-        metrics: result.metrics,
-        closes: true,
-        obs: result.observations.map((o, i) => ({ ...o, text: parsed.sentences[i].text })),
-      },
-    ];
+    const s = toSample(d.body, shortest);
+    return s ? [{ ...s, id: d.id, version: d.version, title: d.title, genre: d.genre, genreName: d.genreName ?? '' }] : [];
   });
+}
+// Text that is not part of the library, measured in the same way as an article.
+export function toSample(body: string, least = 1): Sample | undefined {
+  const parsed = lab.parse(body);
+  if (parsed.count < least || parsed.lang !== 'zh') return;
+  const input = parsed.sentences.map((s) => ({ id: String(s.id), ordinal: s.id, start: s.start, end: s.start + s.text.length }));
+  const result = measure(body, input as Parameters<typeof measure>[1]);
+  if (!result) return;
+  const obs = result.observations.map((o, i) => ({ ...o, text: parsed.sentences[i].text }));
+  return { id: '', version: '', job: '', title: '', genre: null, genreName: '', metrics: result.metrics, closes: true, obs };
 }
 // Genre changes sentence length and person, so drafts of the same genres are preferred.
 export function nearest(all: Sample[], samples: Sample[], need: number) {
