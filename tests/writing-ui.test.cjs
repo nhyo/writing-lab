@@ -278,3 +278,46 @@ test('Chrome 本机自检与撤回、模型授权、两稿对照和窄屏', asyn
     throw e;
   }
 });
+
+test('来源与预览 · 行文节奏引用很多文章时，文字和勾选框不被挤压', async (t) => {
+  const dir = fs.mkdtempSync(path.resolve('private/sources-ui-'));
+  const docs = new Documents(openStore(dir));
+  for (let i = 1; i <= 8; i++)
+    docs.import({ title: `这是第 ${i} 篇标题很长很长很长的散文`, genre: '散文随笔', body: `雨下了第 ${i} 天。我在窗边坐着。` });
+  const { Writing } = require('../dist/services/writing');
+  const writing = new Writing(docs, { name: '替身', model: 'mock', configured: false });
+  const genreId = docs.list()[0].genre_id;
+  writing.save({ topic: '下雨', genreId, assistance: 'both' });
+  writing.close();
+  docs.db.close();
+  const app = buildApp(dir);
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  );
+  t.after(async () => {
+    await browser.close();
+    app.server.closeAllConnections();
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(5000);
+  const click = (name) => page.getByRole('button', { name, exact: true }).click();
+  await page.goto(await app.listen({ port: 0, host: '127.0.0.1' }));
+  await click('写作台');
+  await click('来源与预览');
+  const row = page.locator('.writing-source', { hasText: '节奏参考' });
+  for (const [width, least] of [[1280, 900], [820, 600], [375, 230]]) {
+    await page.setViewportSize({ width, height: 900 });
+    const [box, text, links, whole] = await Promise.all(
+      ['input', 'label > span', '.row', 'label'].map((s) => row.locator(s).first().boundingBox()),
+    );
+    assert.equal(box.width, 16, `${width} 勾选框`);
+    assert.ok(whole.width >= least && text.height < 260, `${width} 可用宽 ${whole.width}，文字高 ${text.height}`);
+    assert.ok(links.y >= whole.y + whole.height - 1, `${width} 文章链接在文字下方`);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
+  }
+  await row.locator('input').check();
+  assert.equal(await row.locator('input').isChecked(), true);
+  assert.equal(await row.locator('.row button').count(), 8);
+});

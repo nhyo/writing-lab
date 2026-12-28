@@ -1110,6 +1110,16 @@ summary {
 .writing-source > .link {
   max-width: 28%;
 }
+/* Statistics may cite many articles. They go below the text, so they never squeeze it. */
+.writing-source:has(> .row) {
+  flex-wrap: wrap;
+  row-gap: 0;
+}
+.writing-source > .row {
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  padding: 0 0 8px 26px;
+}
 .request-preview pre {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
