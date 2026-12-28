@@ -3,12 +3,30 @@ import { eligible } from './analysis';
 import { getDoc, getVersion, rows, ensure } from './common';
 import { measure, type Observation, type Sample } from './statistics';
 
+// A sample is the current version with a finished, still permitted analysis. Membership and genre
+// only choose among samples. Neither can bring back something the author has switched off.
+const analysed = `FROM documents d JOIN document_versions v ON v.id=d.current_id
+ JOIN analysis_jobs j ON j.version_id=v.id AND j.purpose='style' AND j.revision=v.style_rev AND j.status='done'
+ JOIN style_observations o ON o.job_id=j.id JOIN analysis_inputs i ON i.job_id=j.id`;
+type Item = { id: string; job: string; metrics: string; observations: string };
+
+export function samplesInGenre(db: DatabaseSync, genre: string) {
+  return load(
+    db,
+    rows<Item>(
+      db,
+      `SELECT d.id,j.id job,o.metrics,i.observations ${analysed}
+       WHERE d.genre_id=? AND d.language='zh-CN' ORDER BY d.title,d.id`,
+      genre,
+    ),
+  );
+}
 export function samplesFor(db: DatabaseSync, profile: string, rebuild = false): Sample[] {
   if (rebuild) {
     const docs = rows<{ id: string; job: string }>(
       db,
-      `SELECT d.id,coalesce(j.id,'') job FROM documents d
-    JOIN style_profiles p ON p.language=d.language AND p.genre=d.genre
+      `SELECT d.id,coalesce(j.id,'') job FROM style_memberships m
+    JOIN style_profiles p ON p.id=m.profile_id JOIN documents d ON d.id=m.document_id AND d.language=p.language
     JOIN document_versions v ON v.id=d.current_id LEFT JOIN analysis_jobs j ON j.version_id=v.id AND j.revision=v.style_rev AND j.purpose='style'
     WHERE p.id=? AND p.language='zh-CN' ORDER BY d.title,d.id`,
       profile,
@@ -24,6 +42,8 @@ export function samplesFor(db: DatabaseSync, profile: string, rebuild = false): 
           id,
           version: version.id,
           title: doc.title,
+          genre: doc.genre_id,
+          genreName: doc.genre,
           job,
           metrics: result.metrics,
           obs: result.observations.map((o, i) => ({
@@ -34,17 +54,18 @@ export function samplesFor(db: DatabaseSync, profile: string, rebuild = false): 
       ];
     });
   }
-  const items = rows<{ id: string; job: string; metrics: string; observations: string }>(
+  return load(
     db,
-    `
- SELECT s.document_id id,s.job_id job,o.metrics,i.observations FROM style_profile_sources s
- JOIN style_profiles p ON p.id=s.profile_id JOIN documents d ON s.document_id=d.id AND s.version_id=d.current_id
- JOIN document_versions v ON v.id=d.current_id JOIN analysis_jobs j ON j.id=s.job_id AND j.version_id=v.id
- JOIN style_observations o ON o.job_id=s.job_id JOIN analysis_inputs i ON i.job_id=s.job_id
- WHERE p.id=? AND p.language='zh-CN' AND d.language=p.language AND p.genre=d.genre
- AND j.status='done' AND j.revision=v.style_rev ORDER BY d.title,d.id`,
-    profile,
+    rows<Item>(
+      db,
+      `SELECT d.id,j.id job,o.metrics,i.observations ${analysed}
+       JOIN style_memberships m ON m.document_id=d.id JOIN style_profiles p ON p.id=m.profile_id
+       WHERE p.id=? AND p.language='zh-CN' AND d.language=p.language ORDER BY d.title,d.id`,
+      profile,
+    ),
   );
+}
+function load(db: DatabaseSync, items: Item[]): Sample[] {
   return items.map(({ id, job, metrics, observations }) => {
     const doc = getDoc(db, id),
       version = getVersion(db, doc.current_id);
@@ -62,6 +83,15 @@ export function samplesFor(db: DatabaseSync, profile: string, rebuild = false): 
       ensure(o.segment === s.id, '片段已变化，请刷新');
       return { ...o, text: version.body.slice(s.start, s.end) };
     });
-    return { id, version: version.id, title: doc.title, job, metrics: result.metrics, obs };
+    return {
+      id,
+      version: version.id,
+      title: doc.title,
+      genre: doc.genre_id,
+      genreName: doc.genre,
+      job,
+      metrics: result.metrics,
+      obs,
+    };
   });
 }

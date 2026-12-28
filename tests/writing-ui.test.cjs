@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const fs = require('node:fs');
+const { join } = require('./fixtures/styles.cjs');
 const { chromium } = require('playwright-core');
 const { buildApp } = require('../dist/app');
 const { openStore } = require('../dist/db/connection');
@@ -9,12 +10,15 @@ const { Documents } = require('../dist/services/documents');
 const { Materials } = require('../dist/services/materials');
 const { styleView, styleChange } = require('../dist/services/style');
 
-test('提取规则 · 无同体裁样本时先选体裁，保存后原地显示该体裁原句', async (t) => {
+test('提取规则 · 直接选择或新建风格，空列表说明原因，草稿体裁不变', async (t) => {
   const dir = fs.mkdtempSync(path.resolve('private/genre-ui-'));
   const docs = new Documents(openStore(dir));
-  docs.import({ title: '笔记', genre: '待分类', body: '我先看了记录。再核对时间。' });
-  docs.import({ title: '实验', genre: '课程报告', body: '这次实验只测速度。' });
-  docs.import({ title: '译稿', genre: '翻译练习', origin: 'translated', body: '不参与风格。' });
+  const a = docs.import({ title: '笔记', body: '我先看了记录。再核对时间。' });
+  const b = docs.import({ title: '停用稿', genre: '课程报告', body: '这次实验只测速度。' });
+  const c = docs.import({ title: '译稿', origin: 'translated', body: '不参与风格。' });
+  join(docs.db, '日常记录', a.id);
+  const off = join(docs.db, '客观简报', b.id, c.id);
+  docs.change(b.id, { action: 'enable', enabled: false, revision: 1 });
   docs.db.close();
   const app = buildApp(dir);
   const browser = await chromium.launch(
@@ -28,41 +32,49 @@ test('提取规则 · 无同体裁样本时先选体裁，保存后原地显示�
   const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
   page.setDefaultTimeout(5000);
   const click = (name) => page.getByRole('button', { name, exact: true }).click();
-  const genre = page.locator('input[name=genre]');
+  const see = (text) => page.getByText(text).first().waitFor();
   await page.goto(await app.listen({ port: 0, host: '127.0.0.1' }));
   await click('写作台');
   await click('＋ 新建草稿');
   await page.locator('#task-form input[name=topic]').fill('记录与核对');
-  assert.equal(await genre.inputValue(), '技术随笔');
-  assert.equal(await page.locator('#writing-genres option').count(), 2);
+  await click('写作设置');
+  const genre = page.locator('#task-form [name=genreId]');
+  assert.equal(await genre.inputValue(), '');
+  // 新建名称在独立窗口完成，半截文字不会被自动保存成体裁。
+  await genre.selectOption('+');
+  await page.fill('#new-genre [name=name]', '调查手记');
+  await click('创建并选用');
+  await see('已保存到本机');
   await click('来源与预览');
+  await see('调查手记');
   await click('提取规则');
-  const empty = page.getByText('「技术随笔」暂无可提取的原句');
-  await empty.waitFor();
-  assert.equal(await page.locator('[data-act=write-genre]').count(), 2);
+  await see('先选择规则归入的写作风格');
   assert.equal(await page.locator('[data-act=write-preview]').count(), 0);
+  await page.selectOption('#rule-target', off);
+  await see('风格包含 2 篇文章，目前都不能使用');
+  await see('文章已禁用');
+  await see('来源不是本人原稿');
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
-  await click('课程报告 · 1 篇 · 1 句');
-  assert.equal(await genre.inputValue(), '课程报告');
-  await click('关闭');
-  await empty.waitFor();
-  await click('待分类 · 1 篇 · 2 句');
-  assert.equal(await genre.inputValue(), '待分类');
-  await click('保存体裁');
-  await page.getByText('原句 · 2').waitFor();
+  await page.selectOption('#rule-target', '+');
+  await page.fill('#new-style [name=name]', '克制的叙述');
+  await click('创建并选用');
+  await see('风格里还没有文章');
+  await page.selectOption('#rule-target', { label: '日常记录 · 1 篇' });
+  await see('原句 · 2');
   assert.equal(await page.locator('[name=writing-source]:checked').count(), 0);
-  assert.equal(await page.getByText('这次实验只测速度。').count(), 0);
-  await page.getByText('我先看了记录。').waitFor();
-  await page.getByText('仅本机，不调用模型').waitFor();
+  await see('我先看了记录。');
+  const [task] = await page.evaluate(async () => (await api('writing')).tasks);
+  assert.equal(task.card.genre, '调查手记');
+  assert.equal(task.card.style, null);
 });
 
 test('Chrome 本机自检与撤回、模型授权、两稿对照和窄屏', async (t) => {
   const dir = fs.mkdtempSync(path.resolve('private/writing-ui-'));
   const docs = new Documents(openStore(dir));
-  docs.import({ title: '校园寻路', genre: '技术随笔', body: '校园地图如何规划路线？先核对楼层。' });
+  const sample = docs.import({ title: '校园寻路', genre: '技术笔记', body: '校园地图如何规划路线？先核对楼层。' });
   docs.import({ title: '模型初稿', origin: 'ai', body: '这是测试使用的外部稿件。' });
   new Materials(docs).save({ statement: '校园地图完成了三组实验。', verification: 'verified' });
-  const profile = docs.db.prepare('SELECT id FROM style_profiles').get().id;
+  const profile = join(docs.db, '开发手记', sample.id);
   styleChange(docs.db, {
     profile,
     action: 'status',
@@ -166,6 +178,8 @@ test('Chrome 本机自检与撤回、模型授权、两稿对照和窄屏', asyn
     await draft.fill(text);
     await page.getByLabel('草稿标题').fill('校园地图开发手记');
     await page.locator('#task-form [name=outline]').fill('先介绍寻路需求。\n再说明验证过程。');
+    await page.locator('#task-form [name=genreId]').selectOption({ label: '技术笔记' });
+    await page.locator('#task-form [name=style]').selectOption(profile);
     await page.locator('#task-form [name=assistance]').selectOption('both');
     await see('已保存到本机');
     assert.ok((await draft.boundingBox()).height >= 360);

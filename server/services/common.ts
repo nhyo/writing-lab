@@ -33,6 +33,8 @@ export interface Doc {
   title: string;
   current_id: string;
   genre: string;
+  genre_id: string | null;
+  genre_basis: string | null;
   language: string;
   origin: string;
   area: string;
@@ -58,8 +60,15 @@ export interface Segment {
   end: number;
   origin: string;
 }
+// Library articles show the catalogue name. The stored text remains for history and old imports.
+export const genreName = `coalesce(g.name,CASE d.area WHEN 'library' THEN '' ELSE d.genre END)`;
+export const docColumns = `d.*,${genreName} AS genre`;
 export const getDoc = (db: DatabaseSync, id: string) =>
-  one<Doc>(db, 'SELECT * FROM documents WHERE id=?', id);
+  one<Doc>(
+    db,
+    `SELECT ${docColumns} FROM documents d LEFT JOIN genres g ON g.id=d.genre_id WHERE d.id=?`,
+    id,
+  );
 export const getVersion = (db: DatabaseSync, id: string) =>
   one<Version>(db, 'SELECT * FROM document_versions WHERE id=?', id);
 export const purposes = ['style', 'material'] as const;

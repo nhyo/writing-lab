@@ -4,13 +4,14 @@ import { transaction } from '../db/connection';
 import { InputError, ensure, string, choice, rows, type Fields } from './common';
 import { required } from './decisions';
 import type { Documents } from './documents';
-import { saveTask, task, tasks, type Task } from './tasks';
+import { readCard, saveTask, task, tasks, type Task } from './tasks';
 import { match, purposes, type Source } from './matching';
 import { DeepSeek, type Provider, type Result } from './provider';
-import { prepare, maxInput, experiments, type Selection } from './manifest';
+import { prepare, targetCard, maxInput, experiments, type Selection } from './manifest';
 import { setLock } from './locks';
 import { getVersion } from './common';
 import { extract } from './extraction';
+import { memberStates } from './profiles';
 
 type Run = {
   id: string;
@@ -62,7 +63,13 @@ export class Writing {
   options(data: Fields) {
     const current = task(this.db, required(data.task));
     ensure(current.revision === data.revision, '任务已变化，请刷新');
-    return match(this.docs, current.card, choice(data.purpose, purposes));
+    const purpose = choice(data.purpose, purposes);
+    const card = targetCard(current.card, purpose, string(data.style));
+    return {
+      ...match(this.docs, card, purpose),
+      style: card.style,
+      members: card.style ? memberStates(this.db, card.style) : [],
+    };
   }
   history(id: string) {
     const list = rows<Run>(
@@ -73,12 +80,12 @@ export class Writing {
     );
     return list.map((r) => ({
       ...r,
-      card: JSON.parse(r.card),
+      card: readCard(this.db, r.card),
       settings: JSON.parse(r.settings),
       usage: r.usage ? JSON.parse(r.usage) : null,
       statistics: rows(
         this.db,
-        'SELECT p.document_id,p.version_id FROM writing_statistics m JOIN style_profile_sources p USING(job_id) WHERE m.run_id=? ORDER BY m.rowid',
+        'SELECT v.document_id,v.id version_id FROM writing_statistics m JOIN analysis_jobs j ON j.id=m.job_id JOIN document_versions v ON v.id=j.version_id WHERE m.run_id=? ORDER BY m.rowid',
         r.id,
       ),
       sources: rows(
@@ -97,6 +104,7 @@ export class Writing {
       task: required(data.task),
       revision: data.revision,
       purpose: choice(data.purpose, purposes),
+      style: string(data.style),
       keys: data.keys.map((x) => string(x, '', 1000)),
       experiment: string(data.experiment),
       span: data.span,
@@ -138,7 +146,7 @@ export class Writing {
   private archive(id: string, t: Task, body: string, origin = 'ai') {
     ensure(body.trim() && body.length <= 100000 && !body.includes('\0'), '稿件为空或过长');
     const output = this.docs.create(
-      { body, origin, language: 'zh-CN', genre: t.card.genre, title: t.card.topic },
+      { body, origin, language: 'zh-CN', genreId: t.card.genreId, title: t.card.topic },
       'history',
     );
     this.db.prepare('UPDATE writing_runs SET output=? WHERE id=?').run(output.version, id);
@@ -280,7 +288,7 @@ export class Writing {
             extract(
               this.docs,
               id,
-              active.current.card.genre,
+              active.style,
               purpose as 'rules' | 'facts',
               active.sources,
               result.content,

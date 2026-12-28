@@ -94,6 +94,7 @@ test('正文辅写 · 限定选区或光标，保留手改、空白和表情，�
   assert.equal(read(), '用户更新的版本。');
 });
 
+const { join } = require('./fixtures/styles.cjs');
 function setup(t) {
   const dir = fs.mkdtempSync(path.resolve('private/write-test-'));
   const docs = new Documents(openStore(dir)),
@@ -111,13 +112,22 @@ function setup(t) {
     },
   };
   const writing = new Writing(docs, mock, 500);
-  const card = writing.save({ topic: '校园地图', assistance: 'both' });
+  const card = writing.save({
+    topic: '校园地图',
+    genre: '技术随笔',
+    style: join(db, '开发手记'),
+    assistance: 'both',
+  });
   const query = (purpose = 'draft') => ({ task: card.id, revision: 1, purpose });
   const options = (purpose) => writing.options(query(purpose)).sources;
   const preview = (purpose = 'draft', keys = options(purpose).map((s) => s.key)) =>
     writing.preview({ ...query(purpose), keys });
   const send = (p) => writing.send({ purpose: p.purpose, confirm: true, ticket: p.ticket });
-  const add = (body, genre = '技术随笔') => docs.import({ body, language: 'zh-CN', genre });
+  const add = (body, genre = '技术随笔') => {
+    const d = docs.import({ body, language: 'zh-CN', genre });
+    if (genre === '技术随笔') join(db, '开发手记', d.id);
+    return d;
+  };
   const change = (id, x) => docs.change(id, { revision: docs.detail(id).doc.revision, ...x });
   t.after(() => {
     writing.close();
@@ -416,6 +426,8 @@ test('历史稿按 GPTZero Human 选为范例，撤回外检后旧预览失效',
     body: '校园地图怎么走？',
   });
   await check(out);
+  assert.equal(options().length, 0);
+  join(docs.db, '开发手记', out.id);
   assert.equal(options().length, 0);
   docs.setReport(out.id, { version: out.version, revision: 1, gptzero: 'Human', turnitin: '' });
   const ex = options().find((s) => s.kind === 'example');

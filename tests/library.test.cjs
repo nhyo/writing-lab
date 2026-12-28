@@ -6,6 +6,7 @@ const { openStore } = require('../dist/db/connection');
 const { Documents } = require('../dist/services/documents');
 const { Materials } = require('../dist/services/materials');
 const { finishJob, profiles } = require('../dist/services/analysis');
+const { join } = require('./fixtures/styles.cjs');
 const { importLegacy, experiments } = require('../dist/services/legacy');
 test('导入后补录译文来源，拒绝循环且不覆盖旧关联', (t) => {
   const { docs, change } = setup(t);
@@ -57,6 +58,7 @@ test('DB-04/09 片段范围、用途隔离与更新后排除', (t) => {
   const { docs, materials, change, db } = setup(t);
   const body = '  第一段。\r\n\r\n  🧪 我帮忙整理了三组 API 实验结果。暂时还不能确定。';
   const { id } = docs.import({ body });
+  join(db, '个人', id);
   const s = docs.detail(id).segments.find((s) => s.kind === 'sentence' && s.ordinal === 1);
   assert.equal(body.slice(s.start, s.end), '🧪 我帮忙整理了三组 API 实验结果。');
   for (const statement of ['三组实验', '协助整理'])
@@ -161,6 +163,7 @@ test('DB-10 共享证据、过期删除确认、原件清理失败和重试', (t
 test('AC-05 文章等权、禁用、恢复和删除', (t) => {
   const { docs, db, change } = setup(t);
   const articles = [23, 28, 19, 15, 21].map((n) => docs.import({ body: '甲'.repeat(n) + '。' }));
+  join(db, '个人', ...articles.map((a) => a.id));
   const { id } = articles[1];
   const avg = () => profiles(db)[0].metrics[0].value;
   assert.equal(avg(), 21.2);
@@ -175,6 +178,7 @@ test('标签、完整正文搜索、来源纠错、禁用同时影响两个用�
   const { docs, materials, change, db } = setup(t);
   const body = '背景。'.repeat(60) + '关键词在结尾。';
   const { id } = docs.import({ body, tags: '写作，测试，写作', audience: '同学', purpose: '观察' });
+  join(db, '个人', id);
   assert.deepEqual(docs.search('关键词在结尾'), [id]);
   assert.equal(docs.list()[0].tags.split('，').length, 2);
   assert.equal(JSON.parse(docs.detail(id).doc.metadata).audience, '同学');

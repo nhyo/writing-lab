@@ -43,11 +43,13 @@ const Writer = (() => {
     history = [],
     pairs = [],
     purpose = 'draft',
+    // Style that receives extracted rules. Empty means the style of the draft.
+    target = '',
     options,
     tab = 'editor',
     preview;
   const taskInfo = () => ({ task: task.id, revision: task.revision });
-  const query = () => ({ ...taskInfo(), purpose });
+  const query = () => ({ ...taskInfo(), purpose, ...(purpose === 'rules' && target ? { style: target } : {}) });
   let manuscript = '',
     edit = 0,
     changed = false,
@@ -101,33 +103,39 @@ const Writer = (() => {
       blind: '首稿盲评',
     };
     return `<div class="spread draft-heading"><div class="row"><h1>写作台</h1>
-    <select id="writing-task" aria-label="切换草稿">${choices()}</select>${tab === 'editor' ? '' : tag(task.card.genre, 'good') + tag(assist[task.card.assistance])}</div>
+    <select id="writing-task" aria-label="切换草稿">${choices()}</select>${tab === 'editor' ? '' : tag(genreLabel(task.card.genre), 'good') + (task.card.style ? tag('风格 · ' + styleName(task.card)) : '') + tag(assist[task.card.assistance])}</div>
     <div class="row">${tab === 'editor' ? b('toggle', settingsOpen ? '收起设置' : '写作设置') : b('import', '导入成稿') + b('anchors', '关键句补写')}${b('new', '＋ 新建草稿', '', 'primary')}</div></div>
     <div class="style-tabs draft-tabs">${Object.entries(tabs)
       .map(([k, v]) => b('tab', v, k, k === tab ? 'chosen' : ''))
       .join('')}</div>
     ${tab === 'editor' ? editor(task?.card || {}) : tab === 'sources' ? sources() : tab === 'history' ? '<div id="merge-review"></div>' + runs() : tab === 'blind' ? Blind.setup(history, pairs) : compare()}`;
   }
-  function sampleGenres() {
-    return state.profiles
-      .filter((p) => p.language === 'zh-CN' && p.samples.length)
-      .map(({ genre, samples }) => ({
-        genre,
-        count:
-          samples.length + ' 篇 · ' + samples.reduce((n, s) => n + s.sentence_count, 0) + ' 句',
-      }));
-  }
+  const styles = (keep) =>
+    state.profiles.filter((p) => p.language === 'zh-CN' && (!p.archived || p.id === keep));
+  const styleName = (c) => state.profiles.find((p) => p.id === c.style)?.name ?? c.styleName;
+  const styleOptions = (selected, blank) =>
+    [
+      ['', blank],
+      ...styles(selected).map((p) => [p.id, p.name + ' · ' + p.samples.length + ' 篇']),
+      ['+', '＋ 新建风格…'],
+    ]
+      .map(
+        ([id, name]) =>
+          `<option value="${esc(id)}" ${id === (selected || '') ? 'selected' : ''}>${esc(name)}</option>`,
+      )
+      .join('');
   function noRuleSources() {
-    const others = sampleGenres().filter((p) => p.genre !== task.card.genre);
-    return `<section class="card"><h3>「${esc(task.card.genre)}」暂无可提取的原句</h3>
- <p>提取规则只使用与任务体裁相同的中文风格样本。要保留当前体裁，请在「我的文章」检查文章的体裁、启用状态和风格用途。</p>
+    const { members } = options;
+    const chosen = state.profiles.find((p) => p.id === options.style);
+    if (!chosen)
+      return `<section class="card"><h3>先选择规则归入的写作风格</h3>
+ <p>候选规则只从该风格包含的文章中提取，也只保存到该风格。草稿的体裁和风格都不会改变。</p></section>`;
+    return `<section class="card"><h3>「${esc(chosen.name)}」暂无可提取的原句</h3>
  ${
-   others.length
-     ? `<p>也可以选择有样本的体裁，核对后保存体裁。文章分类不会改变。</p>
- <div class="row">${others.map(({ genre, count }) => b('genre', genre + ' · ' + count, genre, 'compact')).join('')}</div>`
-     : '<p>当前身份还没有可用的中文风格样本。可添加中文原稿，或到「写作风格」检查是否已排除样本。</p>'
- }
- </section>`;
+   members.length
+     ? `<p>风格包含 ${members.length} 篇文章，目前都不能使用。</p>${members.map((m) => `<div class="spread decision"><div>${openDoc(m.id, m.title)}</div>${tag(m.state, 'warn')}</div>`).join('')}`
+     : '<p>风格里还没有文章。可以在「我的文章」或「写作风格」中加入参考文章，草稿体裁不需要修改。</p>'
+ }</section>`;
   }
   function editor(c) {
     return `<form id="task-form" class="draft-workspace" autocomplete="off">
@@ -142,11 +150,9 @@ const Writer = (() => {
       </section>
       <aside class="card draft-settings" ${settingsOpen ? '' : 'hidden'}>
         <div class="spread"><h3>写作设置</h3>${button('model-settings', '模型设置', '', 'link compact')}</div>
-        <div class="grid"><label>体裁<input name="genre" list="writing-genres" maxlength="120" value="${esc(c.genre || '技术随笔')}"></label>
+        <div class="grid"><label>体裁<select name="genreId">${genreOptions(c.genreId, '未指定')}</select></label>
+        <label>写作风格<select name="style">${styleOptions(c.style, '不指定')}</select></label>
         <label>目标字数<input type="number" name="length" value="${c.length || 1000}" required min="50" max="4000"></label></div>
-        <datalist id="writing-genres">${sampleGenres()
-          .map(({ genre, count }) => `<option value="${esc(genre)}">${esc(count)}</option>`)
-          .join('')}</datalist>
         <div class="grid">${input('audience', '读者', c.audience)}${input('purpose', '用途', c.purpose)}</div>
         ${area('outline', '提纲', c.outline)}
         ${select('assistance', '允许的模型协助', assist, c.assistance || 'offline')}
@@ -229,6 +235,21 @@ const Writer = (() => {
   }
   function edited(e) {
     if (e.target.form?.id !== 'task-form') return;
+    // Creating a name opens its own dialog, so half-typed names never reach autosave.
+    if (e.target.value === '+' && ['genreId', 'style'].includes(e.target.name)) {
+      const { target: field } = e;
+      const kind = field.name;
+      field.value = (kind === 'style' ? task?.card.style : task?.card.genreId) || '';
+      const use = async ({ id, name }) => {
+        const fresh = $('task-form').elements.namedItem(kind);
+        fresh.insertBefore(new Option(name, id), fresh.lastElementChild);
+        fresh.value = id;
+        fresh.dispatchEvent(new Event('input', { bubbles: true }));
+      };
+      if (kind === 'style') newStyle(use);
+      else newGenre(use);
+      return;
+    }
     changed = true;
     statusText('尚有修改');
     if (e.target.id === 'draft-body') $('draft-count').textContent = count(e.target.value);
@@ -257,25 +278,28 @@ const Writer = (() => {
     a.click();
     URL.revokeObjectURL(a.href);
   }
-  function changeGenre(genre) {
+  function newStyle(done) {
     panel(
-      '更改草稿体裁',
-      `<form id="change-genre">${input('genre', '体裁', genre)}
-      <p>只修改本草稿的设置，文章分类保持不变。</p><button class="primary">保存体裁</button></form>`,
+      '新建写作风格',
+      `<form id="new-style">${input('name', '风格名称')}<div class="actions"><button class="primary">创建并选用</button></div></form>`,
     );
-    $('change-genre').onsubmit = (e) => {
+    $('new-style').onsubmit = (e) => {
       e.preventDefault();
       run(async () => {
-        task = await api('writing/tasks', {
-          ...task.card,
-          id: task.id,
-          revision: task.revision,
-          genre: e.target.elements.genre.value,
+        const style = await api('styles', {
+          action: 'create',
+          name: e.target.elements.namedItem('name').value,
         });
+        state.profiles.push({ ...style, samples: [], members: 0 });
         modal.close();
-        await refresh();
+        await done(style);
       });
     };
+  }
+  async function chooseTarget(id) {
+    target = id;
+    options = await api('writing/options', query());
+    render();
   }
   function sources() {
     const allowed = ['both', purpose === 'draft' ? 'draft' : 'extract'].includes(
@@ -284,9 +308,13 @@ const Writer = (() => {
     const groups = purpose === 'draft' ? ['advice', 'fact', 'example'] : ['sentence'];
     const header = `<div class="spread section-head"><div class="row">${['draft', 'rules', 'facts'].map((k) => b('mode', modes[k], k, k === purpose ? 'primary' : '')).join('')}</div>
  ${tag(data.provider.name + ' · ' + data.provider.model + (data.provider.configured ? ' · 已配置' : ' · 未配置'), data.provider.configured ? 'good' : 'warn')}</div>`;
-    if (purpose === 'rules' && !options.sources.length) return header + noRuleSources();
-    return `${header}
- <p>${purpose === 'draft' ? '默认推荐当前体裁的写法、相关事实和少量范例。移除勾选即可排除，范例只供写法参考。' : '手选允许提取的完整原句。提取只发送以下选中原句，不发送任务要求。返回的候选需另行确认。'}</p>
+    const into =
+      purpose === 'rules'
+        ? `<label class="rule-target">规则归入<select id="rule-target">${styleOptions(options.style, '请选择写作风格')}</select></label>`
+        : '';
+    if (purpose === 'rules' && !options.sources.length) return header + into + noRuleSources();
+    return `${header}${into}
+ <p>${purpose === 'draft' ? '默认推荐适用的写法、相关事实和少量同体裁范例。其他体裁的范例需手动勾选，全部只供写法参考。' : '手选允许提取的完整原句。提取只发送以下选中原句，不发送任务要求。返回的候选需另行确认。'}</p>
  ${options.warnings.map((w) => `<div class="note">${esc(w)}</div>`).join('')}
  ${groups
    .map((kind) => {
@@ -526,6 +554,7 @@ const Writer = (() => {
         task = null;
         tab = 'editor';
         purpose = 'draft';
+        target = '';
         history = [];
         manuscript = '';
         edit = 0;
@@ -544,14 +573,13 @@ const Writer = (() => {
         toggleSettings(true);
         $('task-form').elements.assistance.focus();
         return;
-      case 'genre':
-        return changeGenre(v);
       case 'import':
         return manual();
       case 'anchors':
         return anchors();
       case 'mode':
         purpose = v;
+        target = '';
         options = await api('writing/options', query());
         render();
         break;
@@ -581,19 +609,26 @@ const Writer = (() => {
     }
   }
   document.addEventListener('change', (e) => {
+    if (e.target.id === 'rule-target')
+      run(async () => {
+        if (e.target.value !== '+') return chooseTarget(e.target.value);
+        e.target.value = options.style || '';
+        newStyle((style) => chooseTarget(style.id));
+      });
     if (e.target.id === 'writing-task')
       run(async () => {
         const id = e.target.value;
         e.target.value = task?.id || '';
         await leave();
-        const previous = { task, purpose, tab };
+        const previous = { task, purpose, target, tab };
         try {
           task = data.tasks.find((x) => x.id === id);
           purpose = 'draft';
+          target = '';
           tab = 'editor';
           await refresh();
         } catch (err) {
-          ({ task, purpose, tab } = previous);
+          ({ task, purpose, target, tab } = previous);
           throw err;
         }
       });

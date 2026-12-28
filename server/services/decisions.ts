@@ -2,8 +2,13 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { choice, ensure, rows, string, type Fields } from './common';
 import type { Sample } from './statistics';
+import { getGenre } from './genres';
 
-export type Profile = { id: string; language: string; genre: string };
+// An empty id stands for a draft without a style. It still has genre and global preferences.
+export type Profile = { id: string; language: string; name: string };
+export const scopes = ['global', 'genre', 'style'] as const;
+export type Scope = (typeof scopes)[number];
+export const sourceOf = { global: '全局偏好', genre: '体裁偏好', style: '风格偏好' } as const;
 type Rule = {
   extracted: number;
   rule_id: string;
@@ -17,9 +22,13 @@ type Rule = {
 };
 type Verdict = 'support' | 'counter' | 'unknown';
 type Evidence = { segment: string; verdict: Verdict; reason: string };
-type Preference = {
+export type Preference = {
   language: string;
-  genre: string;
+  genre_id: string | null;
+  profile_id: string | null;
+  scope: Scope;
+  target: string;
+  label: string;
   topic: string;
   advice: string;
   reason: string;
@@ -42,12 +51,72 @@ export function history(db: DatabaseSync, p: Profile) {
   );
   const preferences = rows<Preference>(
     db,
-    `SELECT * FROM style_preferences WHERE language=? AND (genre='' OR genre=?)
- ORDER BY rowid DESC`,
+    `${preferenceSelect} WHERE f.language=? AND (f.profile_id IS NULL OR f.profile_id=?)
+ ORDER BY f.rowid DESC`,
     p.language,
-    p.genre,
+    p.id,
   );
   return { versions, preferences };
+}
+const preferenceSelect = `SELECT f.*,coalesce(f.genre_id,f.profile_id,'') target,
+ CASE WHEN f.genre_id IS NOT NULL THEN 'genre' WHEN f.profile_id IS NOT NULL THEN 'style' ELSE 'global' END scope,
+ coalesce(g.name,s.name,'全局中文') label FROM style_preferences f
+ LEFT JOIN genres g ON g.id=f.genre_id LEFT JOIN style_profiles s ON s.id=f.profile_id`;
+
+export function latestPreference(db: DatabaseSync, scope: Scope, target: string, topic: string) {
+  return db
+    .prepare(
+      `${preferenceSelect} WHERE f.language='zh-CN' AND f.genre_id IS ? AND f.profile_id IS ? AND f.topic=?
+       ORDER BY f.revision DESC LIMIT 1`,
+    )
+    .get(scope === 'genre' ? target : null, scope === 'style' ? target : null, topic) as
+    | Preference
+    | undefined;
+}
+export function savePreference(
+  db: DatabaseSync,
+  scope: Scope,
+  target: string,
+  v: { topic: string; advice: string; reason: string; active: boolean },
+) {
+  const revision = (latestPreference(db, scope, target, v.topic)?.revision ?? 0) + 1;
+  db.prepare(
+    `INSERT INTO style_preferences(language,genre_id,profile_id,topic,revision,advice,reason,active)
+     VALUES('zh-CN',?,?,?,?,?,?,?)`,
+  ).run(
+    scope === 'genre' ? target : null,
+    scope === 'style' ? target : null,
+    v.topic,
+    revision,
+    v.advice,
+    v.reason,
+    Number(v.active),
+  );
+  return revision;
+}
+// References written before scopes existed are [genre name, topic, revision].
+export function preferenceByRef(db: DatabaseSync, ref: string) {
+  const parts = JSON.parse(ref) as (string | number)[];
+  const old = parts.length === 3;
+  const [target, topic, revision] = parts.slice(-3);
+  let scope = old ? (target ? 'genre' : 'global') : (parts[0] as Scope);
+  let id = String(target);
+  if (old && target) {
+    const genre = db.prepare('SELECT id FROM genres WHERE former=?').get(target);
+    const style = db
+      .prepare("SELECT id FROM style_profiles WHERE language='zh-CN' AND former=?")
+      .get(target);
+    // Only the former "待分类" has a profile without a genre.
+    if (!genre) scope = 'style';
+    id = String((genre ?? style)?.id ?? '');
+  }
+  return db
+    .prepare(
+      `${preferenceSelect} WHERE f.language='zh-CN' AND f.genre_id IS ? AND f.profile_id IS ? AND f.topic=? AND f.revision=?`,
+    )
+    .get(scope === 'genre' ? id : null, scope === 'style' ? id : null, topic, revision) as
+    | Preference
+    | undefined;
 }
 
 export function judge(db: DatabaseSync, rule: Rule, samples: Sample[]) {
@@ -83,6 +152,7 @@ export function decisions(
   db: DatabaseSync,
   p: Profile,
   samples: Sample[],
+  genre: string | null = null,
   override?: { topic: string; advice: string },
 ) {
   const { versions, preferences } = history(db, p);
@@ -90,33 +160,51 @@ export function decisions(
     .filter((v, i) => versions.findIndex((x) => x.rule_id === v.rule_id) === i)
     .map((v) => judge(db, v, samples));
   const current = preferences.filter(
-    (v, i) => preferences.findIndex((x) => x.topic === v.topic && x.genre === v.genre) === i,
+    (v, i) => preferences.findIndex((x) => x.topic === v.topic && x.scope === v.scope && x.target === v.target) === i,
   );
   const choices = new Map<
     string,
-    { topic: string; advice: string; source: string; id: string; revision: number }
+    {
+      topic: string;
+      advice: string;
+      source: string;
+      scope?: Scope;
+      id: string;
+      revision: number;
+      over?: string[];
+    }
   >();
+  // Later calls win. The names of the sources they replace explain the result to the author.
+  const put = (v: Omit<Parameters<typeof choices.set>[1], 'over'>) => {
+    const last = choices.get(v.topic);
+    choices.set(v.topic, last ? { ...v, over: [...(last.over ?? []), last.source] } : v);
+  };
   // Last confirmation resolves ties between rules on the same topic.
   for (const r of [...rules].reverse())
     if (r.active)
-      choices.set(r.topic, {
+      put({
         topic: r.topic,
         advice: r.advice,
         source: '归纳',
         id: r.rule_id,
         revision: r.revision,
       });
-  for (const scope of ['', p.genre])
+  for (const [scope, target] of [
+    ['global', ''],
+    ['genre', genre],
+    ['style', p.id],
+  ] as const)
     for (const v of current)
-      if (v.active && v.genre === scope)
-        choices.set(v.topic, {
+      if (v.active && v.scope === scope && v.target === target)
+        put({
           topic: v.topic,
           advice: v.advice,
-          source: scope ? '体裁偏好' : '全局偏好',
-          id: scope,
+          source: sourceOf[scope],
+          scope,
+          id: v.target,
           revision: v.revision,
         });
-  if (override) choices.set(override.topic, { ...override, source: '本次', id: '', revision: 0 });
+  if (override) put({ ...override, source: '本次', id: '', revision: 0 });
   return { rules, versions, preferences, current, choices: [...choices.values()] };
 }
 export type Decisions = ReturnType<typeof decisions>;
@@ -139,21 +227,17 @@ export function appendRule(
 export function revise(db: DatabaseSync, p: Profile, samples: Sample[], view: Decisions, data: Fields) {
   const action = data.action;
   if (action === 'preference') {
-    const genre = choice(data.scope, ['global', 'genre'] as const) === 'global' ? '' : p.genre;
+    const scope = choice(data.scope, scopes);
+    const target = scope === 'global' ? '' : scope === 'style' ? p.id : getGenre(db, string(data.genre)).id;
     const topic = required(data.topic);
-    const old = view.current.find((x) => x.topic === topic && x.genre === genre);
+    const old = view.current.find((x) => x.topic === topic && x.scope === scope && x.target === target);
     ensure(typeof data.active === 'boolean' && (data.active || old?.active));
-    db.prepare(
-      `INSERT INTO style_preferences(language,genre,topic,revision,advice,reason,active) VALUES(?,?,?,?,?,?,?)`,
-    ).run(
-      p.language,
-      genre,
+    savePreference(db, scope, target, {
       topic,
-      (old?.revision ?? 0) + 1,
-      data.active ? required(data.advice) : old!.advice,
-      required(data.reason),
-      Number(data.active),
-    );
+      advice: data.active ? required(data.advice) : old!.advice,
+      reason: required(data.reason),
+      active: data.active,
+    });
     return;
   }
   if (action === 'create') {
@@ -173,7 +257,7 @@ export function revise(db: DatabaseSync, p: Profile, samples: Sample[], view: De
     return;
   }
   const r = view.rules.find((v) => v.rule_id === data.rule);
-  ensure(r, '找不到该体裁的规则');
+  ensure(r, '找不到该风格的规则');
   const next = r.revision + 1;
   if (action === 'edit') {
     const statement = required(data.statement);

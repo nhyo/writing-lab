@@ -1,14 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { randomUUID } from 'node:crypto';
 import { transaction } from '../db/connection';
-import { rows, one, string, digest, ensure, type Fields } from './common';
-import { decisions, required, revise, type Profile } from './decisions';
+import { rows, string, digest, ensure, type Fields } from './common';
+import { decisions, required, revise } from './decisions';
+import { getGenre } from './genres';
+import { createStyle, getStyle } from './profiles';
 import { samplesFor } from './samples';
 import { describe, type Sample } from './statistics';
 import { previous, restore, saveSnapshot, snapshots } from './snapshots';
 
-const get = (db: DatabaseSync, id: string) =>
-  one<Profile>(db, "SELECT * FROM style_profiles WHERE id=? AND language='zh-CN'", id);
 function included(db: DatabaseSync, id: string, all: Sample[]) {
   const omitted = new Set(
     rows<{ document_id: string }>(
@@ -20,21 +19,35 @@ function included(db: DatabaseSync, id: string, all: Sample[]) {
   return all.filter((s) => !omitted.has(s.id));
 }
 const list = (samples: Sample[]) =>
-  samples.map(({ id, title, version, obs }) => ({ id, title, version, count: obs.length }));
-export function context(db: DatabaseSync, id: string) {
-  const p = get(db, id),
+  samples.map(({ id, title, version, genreName, obs }) => ({
+    id,
+    title,
+    version,
+    genre: genreName,
+    count: obs.length,
+  }));
+export function context(db: DatabaseSync, id: string, genre: string | null = null) {
+  const p = getStyle(db, id),
     all = samplesFor(db, id),
     current = included(db, id, all);
-  const view = decisions(db, p, current),
+  const view = decisions(db, p, current, genre),
     snaps = snapshots(db, p);
   const token = digest(
-    JSON.stringify([id, all.map((s) => s.job), current.map((s) => s.job), view, snaps]),
+    // The genre only previews priorities, so it must not invalidate an open page.
+    JSON.stringify([
+      p,
+      all.map((s) => s.job),
+      current.map((s) => s.job),
+      genre ? decisions(db, p, current) : view,
+      snaps,
+    ]),
   );
   return { p, all, current, view, snaps, token };
 }
 
 export function styleView(db: DatabaseSync, data: Fields) {
-  const { p, all, current, view, snaps, token } = context(db, required(data.profile));
+  const genre = string(data.genre) ? getGenre(db, string(data.genre)).id : null;
+  const { p, all, current, view, snaps, token } = context(db, required(data.profile), genre);
   const focus = string(data.focus),
     other = string(data.other),
     without = string(data.without),
@@ -59,7 +72,7 @@ export function styleView(db: DatabaseSync, data: Fields) {
     const omit = (samples: Sample[]) => samples.filter((s) => s.id !== without);
     const subset = omit(current);
     const fresh = omit(included(db, p.id, samplesFor(db, p.id, true)));
-    const after = decisions(db, p, subset);
+    const after = decisions(db, p, subset, genre);
     const result = describe(subset);
     return {
       samples: list(subset),
@@ -70,18 +83,18 @@ export function styleView(db: DatabaseSync, data: Fields) {
       verified:
         JSON.stringify(subset) === JSON.stringify(fresh) &&
         JSON.stringify(result) === JSON.stringify(describe(fresh)) &&
-        JSON.stringify(after) === JSON.stringify(decisions(db, p, fresh)),
+        JSON.stringify(after) === JSON.stringify(decisions(db, p, fresh, genre)),
     };
   }
   if (other) {
     ensure(other !== p.id);
-    const source = get(db, other),
+    const source = getStyle(db, other),
       borrowed = included(db, other, samplesFor(db, other));
     return { source, samples: list(borrowed), ...describe(borrowed, focus) };
   }
   if (data.topic)
     return {
-      choices: decisions(db, p, current, { topic: required(data.topic), advice: required(data.advice) })
+      choices: decisions(db, p, current, genre, { topic: required(data.topic), advice: required(data.advice) })
         .choices,
     };
   if (data.document) {
@@ -94,15 +107,7 @@ export function styleView(db: DatabaseSync, data: Fields) {
 
 export function styleChange(db: DatabaseSync, data: Fields) {
   return transaction(db, () => {
-    if (data.action === 'scene') {
-      const genre = required(data.genre);
-      db.prepare("INSERT OR IGNORE INTO style_profiles VALUES(?,'zh-CN',?)").run(randomUUID(), genre);
-      return one<{ id: string }>(
-        db,
-        "SELECT id FROM style_profiles WHERE language='zh-CN' AND genre=?",
-        genre,
-      );
-    }
+    if (data.action === 'scene') return createStyle(db, data);
     const { p, all, current, view, token } = context(db, required(data.profile));
     ensure(token === data.token, '档案已变化，请刷新后重试');
     if (data.action === 'snapshot') saveSnapshot(db, p, current, view);

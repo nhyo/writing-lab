@@ -336,7 +336,7 @@ const Revisions = (() => {
           <p><del>${esc(e.before)}</del> <ins>${esc(e.after)}</ins></p>
           <div class="row" data-index="${i}">${
             eligible
-              ? `${e.kind !== 'fact' ? '<button data-choice="preference">确认体裁偏好</button>' : ''}${e.kind !== 'delete' ? '<button data-choice="fact">核实事实</button>' : ''}
+              ? `${e.kind !== 'fact' ? '<button data-choice="preference">确认写作偏好</button>' : ''}${e.kind !== 'delete' ? '<button data-choice="fact">核实事实</button>' : ''}
           <button data-choice="once">仅本次</button><button data-choice="ignore">忽略</button>`
               : e.decision === 'preference'
                 ? '<button data-choice="disable">撤回偏好</button>'
@@ -369,11 +369,22 @@ const Revisions = (() => {
         ['', '新增独立自述'],
         ...state.materials.filter((x) => x.available).map((m) => [m.id, m.statement]),
       ]);
+      // Styles may mix genres, so the author names the scope instead of having it derived.
+      const ranges = pref && {
+        '': '请选择…',
+        ...Object.fromEntries([
+          ...activeGenres().map((g) => ['genre:' + g.id, '体裁 · ' + g.name]),
+          ...state.profiles
+            .filter((p) => p.language === 'zh-CN' && !p.archived)
+            .map((p) => ['style:' + p.id, '风格 · ' + p.name]),
+          ['global', '全部中文写作'],
+        ]),
+      };
       panel(
-        pref ? '确认体裁偏好' : '核实事实',
+        pref ? '确认写作偏好' : '核实事实',
         `<div class="note"><del>${esc(edit.before)}</del>　<ins>${esc(edit.after)}</ins></div>
-        <form id="rev-feedback">${pref ? input('topic', '偏好名称') + input('advice', '下次写「' + esc(doc.genre) + '」时的要求') : select('material', '关联已核实素材', materials, '') + input('statement', '新增时填写已核实的完整事实')}
-        <p>保存为独立${pref ? '体裁要求' : '个人事实'}，恢复旧版或删除原稿后仍会保留。可在${pref ? '写作风格' : '个人素材'}中管理。</p>
+        <form id="rev-feedback">${pref ? select('range', '适用范围', ranges, doc.genre_id && ranges['genre:' + doc.genre_id] ? 'genre:' + doc.genre_id : '') + input('topic', '偏好名称') + input('advice', '下次写作时的要求') : select('material', '关联已核实素材', materials, '') + input('statement', '新增时填写已核实的完整事实')}
+        <p>保存为独立${pref ? '写作偏好，只在所选范围内生效' : '个人事实'}，恢复旧版或删除原稿后仍会保留。可在${pref ? '写作风格' : '个人素材'}中管理。</p>
         <label><input type="checkbox" required>我已核对并确认以上内容</label><div class="actions"><button type="button" id="rev-return">返回编辑</button><button class="primary">确认保存</button></div></form>`,
       );
       $('rev-return').onclick = () => {
@@ -381,8 +392,11 @@ const Revisions = (() => {
       };
       $('rev-feedback').onsubmit = (ev) => {
         ev.preventDefault();
-        save({ ...Object.fromEntries(new FormData(ev.target)), confirm: true });
+        const { range, ...values } = Object.fromEntries(new FormData(ev.target));
+        const [scope, target] = (range ?? '').split(':');
+        save({ ...values, ...(pref ? { scope, target } : {}), confirm: true });
       };
+      if (pref) $('rev-feedback').elements.namedItem('range').required = true;
     };
   }
   async function modelPreview(p, back, reload) {

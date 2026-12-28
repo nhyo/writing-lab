@@ -81,6 +81,9 @@ test('本机身份隔离文库、风格、素材、历史和原件，切换后�
   const query = { task: task.id, revision: 1 };
   const out = await call(a, 'writing/import', { ...query, body: '甲的历史稿。' });
   const preview = await call(a, 'writing/preview', { ...query, keys: [], purpose: 'draft' });
+  const style = await call(a, 'styles', { action: 'create', name: '甲的风格' });
+  await call(a, 'styles/members', { documents: [doc.id], add: [style.id] });
+  const own = await call(a, 'genres', { action: 'create', name: '甲的体裁' });
   const first = await call(a, 'library');
   assert.ok(first.documents.some((x) => x.id === original.id));
   assert.ok(first.experiments.length && first.profiles.length && first.materials.length);
@@ -102,6 +105,9 @@ test('本机身份隔离文库、风格、素材、历史和原件，切换后�
   await call(b, 'writing/import', { ...query, body: '越界' }, 400);
   await call(b, 'writing/send', { purpose: 'draft', ticket: preview.ticket, confirm: true }, 400);
   await call(b, 'style/view', { profile: first.profiles[0].id }, 400);
+  assert.ok(!empty.genres.some((g) => g.name === '甲的体裁'));
+  await call(b, 'documents', { body: '越界体裁。', genreId: own.id }, 400);
+  await call(b, 'styles/members', { documents: [doc.id], add: [style.id] }, 400);
   await call(b, 'local-review', { version: doc.version }, 400);
   await call(
     b,

@@ -16,7 +16,7 @@ export function saveSnapshot(db: DatabaseSync, p: Profile, current: Sample[], vi
   const id = randomUUID();
   const prefs = view.current
     .filter((v) => v.active)
-    .map(({ topic, genre, revision }) => ({ topic, genre, revision }));
+    .map(({ topic, scope, target, revision }) => ({ topic, scope, target, revision }));
   db.prepare(
     'INSERT INTO style_profile_snapshots(id,profile_id,size,preferences,definition) VALUES(?,?,?,?,?)',
   ).run(id, p.id, current.length, JSON.stringify(prefs), definition);

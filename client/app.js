@@ -35,6 +35,45 @@ const select = (name, label, options, selected) =>
         `<option value="${esc(key)}" ${key === selected ? 'selected' : ''}>${esc(value)}</option>`,
     )
     .join('')}</select></label>`;
+const genreLabel = (name) => name || '未分类';
+const activeGenres = (keep) => state.genres.filter((g) => !g.archived || g.id === keep);
+const genreOptions = (selected, blank = '未分类') =>
+  [['', blank], ...activeGenres(selected).map((g) => [g.id, g.name]), ['+', '＋ 新建体裁…']]
+    .map(([id, name]) => `<option value="${esc(id)}" ${id === (selected || '') ? 'selected' : ''}>${esc(name)}</option>`)
+    .join('');
+// Inside dialogs a new name is typed next to the list. pickedGenre saves it with the form.
+const genreField = (selected, label = '体裁', blank) =>
+  `<div class="genre-field"><label>${label}<select name="genreId">${genreOptions(selected, blank)}</select></label>
+   <label hidden>新体裁名称<input name="genreName" maxlength="40"></label></div>`;
+async function pickedGenre(scope) {
+  const id = scope.querySelector('[name=genreId]').value;
+  if (id !== '+') return id;
+  const genre = await api('genres', { action: 'create', name: scope.querySelector('[name=genreName]').value });
+  if (!state.genres.some((g) => g.id === genre.id)) state.genres.push({ ...genre, count: 0 });
+  return genre.id;
+}
+document.addEventListener('change', (e) => {
+  const field = e.target.name === 'genreId' && e.target.closest('.genre-field');
+  if (!field) return;
+  const [, extra] = field.children;
+  extra.hidden = e.target.value !== '+';
+  if (!extra.hidden) extra.querySelector('input').focus();
+});
+function newGenre(done) {
+  panel(
+    '新建体裁',
+    `<form id="new-genre">${input('name', '体裁名称')}<div class="actions"><button class="primary">创建并选用</button></div></form>`,
+  );
+  $('new-genre').onsubmit = (e) => {
+    e.preventDefault();
+    run(async () => {
+      const genre = await api('genres', { action: 'create', name: e.target.elements.namedItem('name').value });
+      if (!state.genres.some((g) => g.id === genre.id)) state.genres.push({ ...genre, count: 0 });
+      modal.close();
+      await done(genre);
+    });
+  };
+}
 const modal = $('modal');
 const sessionKey = 'writing-lab.identity';
 let state,
@@ -145,13 +184,13 @@ function render() {
   }
 }
 function library() {
-  const genres = [...new Set(state.documents.filter((d) => d.area === 'library').map((d) => d.genre))];
+  const used = state.genres.filter((g) => g.count);
   return (
     heading(
       '上传自己的原稿，在本机整理写法与素材。',
       button('import', '导入文件') + button('new', '＋  添加文章', '', 'primary'),
     ) +
-    `<div class="tools"><input type="search" id="query" placeholder="搜索标题、标签或正文" aria-label="搜索文章"><select aria-label="筛选体裁" id="genre"><option value="">全部体裁</option>${genres.map((g) => `<option>${esc(g)}</option>`).join('')}</select>
+    `<div class="tools"><input type="search" id="query" placeholder="搜索标题、标签或正文" aria-label="搜索文章"><select aria-label="筛选体裁" id="genre"><option value="">全部体裁</option>${used.map((g) => `<option value="${esc(g.id)}">${esc(g.name)}</option>`).join('')}</select>
   <select id="status" aria-label="筛选状态"><option value="">全部状态</option><option value="1">已启用</option><option value="0">已禁用</option></select><small id="total"></small></div><div id="results"></div>`
   );
 }
@@ -170,7 +209,7 @@ async function filter() {
   const all = state.documents.filter((d) => d.area === 'library');
   const docs = all.filter(
     (d) =>
-      (!$('genre').value || d.genre === $('genre').value) &&
+      (!$('genre').value || d.genre_id === $('genre').value) &&
       (!$('status').value || String(d.enabled) === $('status').value) &&
       (matches.includes(d.id) || [d.title, d.tags, d.genre].join(' ').toLowerCase().includes(q)),
   );
@@ -188,7 +227,7 @@ async function filter() {
             (
               d,
             ) => `<article class="entry"><div class="body">${openDoc(d.id, d.title, 'title')}<p>${esc(d.preview)}</p>
-    <div class="badges">${tag(d.genre, 'good')}${tag(languages[d.language])}${tag(origins[d.origin])}${sourceBadge(d)}${d.tags ? tag(d.tags) : ''}<small>第 ${d.number} 版</small></div></div>
+    <div class="badges">${tag(genreLabel(d.genre), d.genre ? 'good' : 'warn')}${tag(languages[d.language])}${tag(origins[d.origin])}${sourceBadge(d)}${d.tags ? tag(d.tags) : ''}<small>第 ${d.number} 版</small></div></div>
     <div>${!d.enabled ? tag('已禁用', 'warn') : `<small>风格 · ${statuses[d.style]}<br>素材 · ${statuses[d.material]}</small>`}</div><div class="actions">${openDoc(d.id, '查看文章', 'compact')}${button('delete', '彻底删除', d.id, 'danger compact')}</div></article>`,
           )
           .join('')}</div>`;
@@ -247,7 +286,7 @@ function editor(d = {}, body = '') {
     `<form id="article">
     ${input('title', '标题', d.title)}
     <label>正文<textarea required rows="9" name="body" placeholder="粘贴你自己写的原稿…">${esc(body)}</textarea></label>
-    <div class="grid">${input('genre', '体裁（可留空自动判断）', d.genre)}${input('tags', '标签（逗号分隔）', d.tags)}</div>
+    <div class="grid">${genreField(d.genre_id, '请选择体裁，留空将进入未分类')}${input('tags', '标签（逗号分隔）', d.tags)}</div>
     <details><summary>分类、来源与写作背景</summary>
     <div class="grid">${select('origin', '来源', d.id ? origins : { '': '默认按个人原稿处理', ...origins }, d.origin)}
     ${select('language', '语言', d.id ? languages : { '': '自动判断', ...languages }, d.language)}
@@ -265,7 +304,7 @@ function editor(d = {}, body = '') {
     })
       .map(([k, v]) => input(k, v, meta[k]))
       .join('')}</div>
-    ${meta.auto ? `<p>原始建议 · ${languages[meta.auto.language]} / ${esc(meta.auto.genre)}，根据汉字、英文词和体裁关键词判断。</p>` : ''}</details>
+    ${meta.auto ? `<p>导入时识别为${languages[meta.auto.language]}，按汉字与英文词的比例判断。</p>` : ''}</details>
     <p>${d.id ? '正文变更会追加版本。若旧版有局部排除，新版会暂停相应用途，等待复核。' : '建议使用未经 AI 润色的原稿。文章只在本机处理，默认不外发、不逐字复用。'}</p>
     <div class="actions"><button class="primary">保存文章</button></div></form>`,
   );
@@ -279,6 +318,8 @@ function editor(d = {}, body = '') {
       // textarea 会统一换行符，仅更改标题或分类时沿用原始正文。
       if (d.id && area.value === initial) delete data.body;
       if (!data.origin) delete data.origin;
+      data.genreId = await pickedGenre(e.target);
+      delete data.genreName;
       const result = await api('documents' + (d.id ? '/' + d.id : ''), {
         ...data,
         action: 'edit',
@@ -308,7 +349,7 @@ async function openDocument(id, version = '', focus = '') {
     editable = d.area === 'library';
   panel(
     d.title,
-    `<div class="badges">${tag(d.genre, 'good')}${tag(languages[d.language])}${tag(origins[current ? d.origin : v.origin])}${tag('第 ' + v.number + ' 版')}${!d.enabled ? tag('已禁用', 'warn') : ''}</div>
+    `<div class="badges">${tag(genreLabel(d.genre), d.genre ? 'good' : 'warn')}${tag(languages[d.language])}${tag(origins[current ? d.origin : v.origin])}${tag('第 ' + v.number + ' 版')}${!d.enabled ? tag('已禁用', 'warn') : ''}</div>
   <div class="actions">${editable ? (current ? button('edit', '编辑文章', '', 'primary') + button('toggle', d.enabled ? '禁用文章' : '启用文章') + exclusion('style') + exclusion('material') : button('restore', '恢复为新版', '', 'primary')) : d.area === 'history' ? button('revise', current ? '修订历史稿' : '查看与恢复', [d.id, v.id].join(','), 'primary') : ''}${button('delete', '彻底删除文章', d.id, 'danger')}</div>
   <p>${editable ? '默认不逐字复用或跨体裁使用。模型外发须在写作台逐次确认。' : d.area === 'history' ? '修订保留首稿，外检结果按版登记。' : '历史记录，仅供查阅。'}${v.body.length > 100000 ? '长文已完整保存。' : ''}</p>
   ${attachments.map((f) => `<small>本机原件 · ${esc(f.name)} · ${f.size} 字节</small>`).join('')}
@@ -582,6 +623,7 @@ document.addEventListener('click', (e) => {
           '彻底删除《' + info.title + '》？',
           `<div class="note">当前版本 · ${esc(info.preview)}</div><p>将删除整篇文章的 <strong>${info.versions} 个版本</strong>、${info.files} 份原件引用、${info.checks} 条本机自检结果、${info.reports} 版外检登记和相关统计。此操作无法撤销。</p>
         <p>同时移除 ${info.related.length} 条文章关系、${info.snapshots} 份快照、${info.reviews} 个规则版本和 ${info.runs} 次写作中的相关引用。关联的实验备注也会清除。</p>
+        ${info.styles.length ? `<p>该文章将从风格 ${info.styles.map((s) => `「${esc(s)}」`).join('')} 中移除，风格和偏好会保留。</p>` : ''}
         <p>影响 ${info.materials.length} 条素材。${info.materials.length ? esc(info.materials.map((m) => m.title).join('、')) + '。仅有此来源的素材会删除，共享素材需重新核实。' : ''}</p>
         ${info.revisions||info.pairs?`<p>同时清除 ${info.revisions} 次局部模型请求记录和 ${info.pairs} 组盲评（含评语与改稿）。</p>`:''}
         ${info.merges?`<p>将删除 ${info.merges} 条相关合并记录和撤销依据。已合入草稿的文字仍保留。</p>`:''}

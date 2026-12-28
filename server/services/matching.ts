@@ -1,6 +1,7 @@
 import { eligible } from './analysis';
 import { rows, getDoc, getVersion, type Doc } from './common';
 import { decisions } from './decisions';
+import { samplesInGenre } from './samples';
 import { Documents } from './documents';
 import { Materials } from './materials';
 import { context } from './style';
@@ -77,15 +78,13 @@ export function rank<T>(query: string, values: T[], body: (v: T) => string) {
     .sort((a, b) => b.score - a.score);
 }
 
-export function match(docs: Documents, card: Card, purpose: Purpose) {
+type Target = Pick<Card, 'topic' | 'outline' | 'facts' | 'genreId' | 'style'>;
+export function match(docs: Documents, card: Target, purpose: Purpose) {
   const { db } = docs;
   const sources: Source[] = [],
     warnings: string[] = [];
   const query = [card.topic, card.outline, card.facts].join(' ');
-  const profile = db
-    .prepare("SELECT id FROM style_profiles WHERE language='zh-CN' AND genre=?")
-    .get(card.genre);
-  const ctx = profile ? context(db, String(profile.id)) : null;
+  const ctx = card.style ? context(db, card.style, card.genreId) : null;
   if (purpose === 'facts') {
     const originals = rows<Doc>(
       db,
@@ -111,8 +110,20 @@ export function match(docs: Documents, card: Card, purpose: Purpose) {
     }
     return { sources, warnings };
   }
-  const samples = ctx?.current ?? [];
-  if (!samples.length) warnings.push('没有可用的同体裁中文样本，可继续使用任务要求或补充来源。');
+  // A style is the author's own selection and may span genres. Without one, use the same genre.
+  const samples = ctx?.current ?? (card.genreId ? samplesInGenre(db, card.genreId) : []);
+  if (purpose === 'rules' && !ctx) {
+    warnings.push('提取规则需要先选择一个写作风格，用来存放候选规则。');
+    return { sources, warnings };
+  }
+  if (!samples.length)
+    warnings.push(
+      ctx
+        ? `风格「${ctx.p.name}」目前没有可用的中文样本，可在写作风格中添加文章或检查停用与排除。`
+        : card.genreId
+          ? '没有可用的同体裁中文样本，可继续使用任务要求或补充来源。'
+          : '草稿未指定体裁和写作风格，仅使用任务要求、全局偏好与事实。',
+    );
   if (purpose === 'rules') {
     for (const s of samples)
       for (const line of s.obs)
@@ -131,8 +142,8 @@ export function match(docs: Documents, card: Card, purpose: Purpose) {
     return { sources, warnings };
   }
 
-  // An empty genre still inherits explicit, global Chinese preferences.
-  const view = ctx?.view ?? decisions(db, { id: '', language: 'zh-CN', genre: card.genre }, []);
+  // Without a style the draft still follows confirmed genre and global preferences.
+  const view = ctx?.view ?? decisions(db, { id: '', language: 'zh-CN', name: '' }, [], card.genreId);
   for (const c of view.choices) {
     const rule = view.rules.find((r) => r.rule_id === c.id && c.source === '归纳');
     const deps = rule?.reviews.filter((x) => x.verdict === 'support') ?? [];
@@ -142,10 +153,11 @@ export function match(docs: Documents, card: Card, purpose: Purpose) {
       title: c.topic,
       text: c.topic + ' · ' + c.advice,
       chosen: true,
-      reason: c.source + ' · 第 ' + c.revision + ' 版',
+      reason:
+        c.source + ' · 第 ' + c.revision + ' 版' + (c.over ? ' · 优先于' + [...new Set(c.over)].join('、') : ''),
       rule: rule?.rule_id,
       revision: c.revision,
-      preference: rule ? undefined : JSON.stringify([c.id, c.topic, c.revision]),
+      preference: rule ? undefined : JSON.stringify([c.scope, c.id, c.topic, c.revision]),
       dependencies: rule ? samples.map((s) => s.job) : [],
       document: deps[0]?.id,
       version: deps[0]?.version,
@@ -159,24 +171,37 @@ export function match(docs: Documents, card: Card, purpose: Purpose) {
       title: '行文节奏',
       text: rhythm(samples),
       chosen: false,
-      reason: `按 ${samples.length} 篇同体裁文章等权计算，仅发送统计`,
+      reason: `按 ${samples.length} 篇文章等权计算，覆盖${[...new Set(samples.map((s) => s.genreName || '未分类'))].join('、')}，仅发送统计`,
       members: samples.map((s) => ({ document: s.id, version: s.version, job: s.job })),
     });
   const examples = samples.map((s) => ({ s, line: rank(query, s.obs, (o) => o.text)[0].value }));
+  // Sentences from other genres leave this computer only when the author ticks them.
+  const near = (s: { genre: string | null }) => !!card.genreId && s.genre === card.genreId;
+  const ordered = rank(query, examples, (v) => v.s.title + ' ' + v.line.text).sort(
+    (a, b) => Number(near(b.value.s)) - Number(near(a.value.s)),
+  );
+  if (ctx && samples.length && !samples.some(near))
+    warnings.push(
+      card.genreId
+        ? '该风格没有同体裁的样本。其他体裁的范例默认不选，可核对后手动勾选。'
+        : '草稿未指定体裁，范例默认不选，可核对后手动勾选。',
+    );
   for (const [
     i,
     {
       value: { s, line },
       matches,
     },
-  ] of rank(query, examples, (v) => v.s.title + ' ' + v.line.text).entries()) {
+  ] of ordered.entries()) {
     sources.push({
       key: line.segment,
       kind: 'example',
       title: s.title,
       text: line.text,
-      chosen: i < 3,
-      reason: '同体裁 · 仅参考写法' + (matches.length ? ' · ' + matches.slice(0, 4).join('、') : ''),
+      chosen: i < 3 && near(s),
+      reason:
+        (near(s) ? '同体裁' : (s.genreName || '未分类') + ' · 需手动勾选') +
+        ' · 仅参考写法' + (matches.length ? ' · ' + matches.slice(0, 4).join('、') : ''),
       document: s.id,
       version: s.version,
       segment: line.segment,

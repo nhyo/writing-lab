@@ -75,7 +75,8 @@ export function impact(docs: Documents, id: string) {
   const runs = db
     .prepare(
       `SELECT run_id FROM writing_sources s JOIN document_versions v ON s.version_id=v.id WHERE v.document_id=?
-      UNION SELECT w.run_id FROM writing_statistics w JOIN style_profile_sources p USING(job_id) WHERE p.document_id=? ORDER BY run_id`,
+      UNION SELECT w.run_id FROM writing_statistics w JOIN analysis_jobs j ON j.id=w.job_id
+      JOIN document_versions v ON v.id=j.version_id WHERE v.document_id=? ORDER BY run_id`,
     )
     .all(id, id);
   const pairs = db
@@ -94,6 +95,12 @@ export function impact(docs: Documents, id: string) {
     `SELECT m.task_id,m.edit,m.undone FROM draft_merges m JOIN document_versions v
     ON v.id=m.source WHERE v.document_id=? ORDER BY m.task_id,m.edit`,
   ).all(id);
+  const styles = rows<{ name: string }>(
+    db,
+    `SELECT p.id,p.name FROM style_memberships m JOIN style_profiles p ON p.id=m.profile_id
+    WHERE m.document_id=? ORDER BY p.id`,
+    id,
+  );
   const key = digest(
     JSON.stringify([
       doc.revision,
@@ -110,6 +117,7 @@ export function impact(docs: Documents, id: string) {
       pairs,
       revisions,
       merges,
+      styles,
     ]),
   );
   return {
@@ -118,6 +126,7 @@ export function impact(docs: Documents, id: string) {
     preview: db
       .prepare('SELECT substr(body,1,70) AS preview FROM document_versions WHERE id=?')
       .get(doc.current_id)?.preview,
+    styles: styles.map((s) => s.name),
     runs: runs.length,
     pairs: pairs.length,
     revisions: revisions.length,

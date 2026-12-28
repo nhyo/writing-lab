@@ -20,7 +20,7 @@ function open(dir, version) {
 
 // 相当于旧版“导入 → 按体裁建档 → 统计”的落库结果。
 function article(db, id, genre, body, extra = {}) {
-  const { area = 'library', origin = 'original', enabled = 1, language = 'zh-CN', omit = [] } = extra;
+  const { area = 'library', origin = 'original', enabled = 1, language = 'zh-CN', omit = [], sample } = extra;
   const v = id + '-v1';
   db.prepare(
     `INSERT INTO documents(id,user_id,title,language,genre,metadata,area,origin,basis,enabled)
@@ -42,7 +42,7 @@ function article(db, id, genre, body, extra = {}) {
     db.prepare(
       "INSERT INTO source_permissions(document_id,version_id,segment_id,purpose) VALUES(?,?,?,'style')",
     ).run(id, v, `${v}-s${n}`);
-  if (area !== 'library' || !enabled || origin !== 'original') return v;
+  if (!(sample ?? (area === 'library' && enabled && origin === 'original'))) return v;
   const input = db
     .prepare("SELECT * FROM document_segments WHERE version_id=? AND kind='sentence' ORDER BY ordinal")
     .all(v)
@@ -61,6 +61,9 @@ function article(db, id, genre, body, extra = {}) {
   db.prepare('INSERT INTO analysis_inputs VALUES(?,?,?)').run(job, definition, JSON.stringify(observations));
   return v;
 }
+
+exports.open = open;
+exports.article = article;
 
 function fill(db, version, mark) {
   db.exec('BEGIN');

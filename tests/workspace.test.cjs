@@ -67,6 +67,8 @@ test('本机文库 · 导入、证据、编辑、重启、排除、删除及窄�
     await click('项目开发手记');
     await click('编辑文章');
     await page.fill('[name=tags]', '原型，写作');
+    await page.selectOption('[name=genreId]', '+');
+    await page.fill('[name=genreName]', '技术随笔');
     await click('保存文章');
     await see('原型，写作');
     assert.equal(await page.getByText('第 2 版').count(), 0);
@@ -79,7 +81,7 @@ test('本机文库 · 导入、证据、编辑、重启、排除、删除及窄�
     await see('1 篇文章');
     await page.fill('#query', '');
     await see('3 篇文章');
-    await page.selectOption('#genre', '技术随笔');
+    await page.selectOption('#genre', { label: '技术随笔' });
     await see('1 篇文章');
     await page.selectOption('#genre', '');
     await see('3 篇文章');
@@ -96,6 +98,15 @@ test('本机文库 · 导入、证据、编辑、重启、排除、删除及窄�
     await page.locator('.piece.focus').waitFor();
     await click('关闭');
     await click('写作风格');
+    await click('新建第一个风格');
+    await page.fill('#style-form [name=name]', '平实记录');
+    await click('创建风格');
+    await see('「平实记录」还没有有效样本');
+    await page.evaluate(async () => {
+      const style = state.profiles.find((p) => p.name === '平实记录');
+      await api('styles/members', { documents: state.documents.map((d) => d.id), add: [style.id] });
+      await refresh();
+    });
     await see('平均句长');
     await shot('library-profiles');
     await click('我的文章');

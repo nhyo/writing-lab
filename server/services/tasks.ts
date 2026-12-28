@@ -3,16 +3,23 @@ import { randomUUID } from 'node:crypto';
 import { transaction } from '../db/connection';
 import { string, choice, ensure, one, rows, type Fields } from './common';
 import { required } from './decisions';
+import { pickGenre } from './genres';
+import { getStyle } from './profiles';
 
-function card(data: Fields) {
+// Names are what the author saw when saving. Ids find the current genre and style after renames.
+type Kept = { genreId: string | null; style: string | null } | null;
+function card(db: DatabaseSync, data: Fields, last: Kept, create: boolean) {
   const length = data.length ?? 1000;
   ensure(
     typeof length === 'number' && Number.isInteger(length) && length >= 50 && length <= 4000,
     '篇幅须为 50 到 4000 字',
   );
+  const genre = pickGenre(db, data, last?.genreId, create);
+  const style = string(data.style) ? getStyle(db, string(data.style)) : null;
+  ensure(!style?.archived || style.id === last?.style, `风格「${style?.name}」已归档，请重新选择`);
   return {
     topic: required(data.topic),
-    genre: string(data.genre, '技术随笔', 120),
+    genre: genre?.name ?? '',
     audience: string(data.audience),
     purpose: string(data.purpose),
     length,
@@ -26,14 +33,34 @@ function card(data: Fields) {
       'draft',
       'both',
     ] as const),
+    genreId: genre?.id ?? null,
+    style: style?.id ?? null,
+    styleName: style?.name ?? '',
   };
 }
 export type Card = ReturnType<typeof card>;
 export type Task = { id: string; revision: number; card: Card };
 type Saved = { id: string; revision: number; card: string };
-const decode = (v: Saved): Task => ({ ...v, card: JSON.parse(v.card) });
+// Cards saved before styles existed hold a genre name. It selected both the genre and the profile.
+export function readCard(db: DatabaseSync, json: string): Card {
+  const saved = JSON.parse(json);
+  if (saved.genreId !== undefined) return saved;
+  const genre = db.prepare('SELECT id FROM genres WHERE former=?').get(saved.genre);
+  const style = db
+    .prepare("SELECT id,name FROM style_profiles WHERE language='zh-CN' AND former=?")
+    .get(saved.genre) as { id: string; name: string } | undefined;
+  return {
+    ...saved,
+    genre: genre ? saved.genre : '',
+    genreId: genre ? String(genre.id) : null,
+    style: style?.id ?? null,
+    styleName: style?.name ?? '',
+  };
+}
+const decode = (db: DatabaseSync, v: Saved): Task => ({ ...v, card: readCard(db, v.card) });
 export const task = (db: DatabaseSync, id: string) =>
   decode(
+    db,
     one<Saved>(db, 'SELECT * FROM writing_tasks WHERE id=? ORDER BY revision DESC LIMIT 1', id),
   );
 export function tasks(db: DatabaseSync) {
@@ -42,13 +69,14 @@ export function tasks(db: DatabaseSync) {
     `SELECT w.* FROM writing_tasks w LEFT JOIN writing_drafts d ON d.task_id=w.id
     WHERE w.revision=(SELECT MAX(revision) FROM writing_tasks WHERE id=w.id)
     ORDER BY max(w.saved,coalesce(d.updated,'')) DESC,w.rowid DESC`,
-  ).map(decode);
+  ).map((v) => decode(db, v));
 }
 function appendCard(db: DatabaseSync, data: Fields, reuse: boolean) {
   const id = string(data.id) || randomUUID();
   const current = data.id ? task(db, id) : null;
   ensure(!current || data.revision === current.revision, '写作设置已更新，请先导出正文再刷新');
-  const json = JSON.stringify(card(data));
+  // Autosave runs while a name is being typed, so only an explicit save may add a genre.
+  const json = JSON.stringify(card(db, data, current?.card ?? null, !reuse));
   if (reuse && current && JSON.stringify(current.card) === json) return current;
   db.prepare('INSERT INTO writing_tasks(id,revision,card) VALUES(?,?,?)').run(
     id,

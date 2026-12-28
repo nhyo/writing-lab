@@ -12,7 +12,9 @@ import {
   type Version,
   type Fields,
 } from './common';
-import { required } from './decisions';
+import { latestPreference, required, savePreference, scopes, type Scope } from './decisions';
+import { getGenre } from './genres';
+import { getStyle } from './profiles';
 import { Materials } from './materials';
 import type { Documents } from './documents';
 
@@ -26,6 +28,7 @@ type Edit = {
   version: string;
   topic: string;
   preference_revision: number;
+  preference_scope: string | null;
   material: string | null;
 };
 
@@ -94,6 +97,15 @@ export function editsFor(docs: Documents, v: Version) {
     after: v.body.slice(e.new_start, e.new_end),
   }));
 }
+// Before scopes existed a confirmation always applied to the genre text of the draft.
+function recordedScope(docs: Documents, e: Edit, genre: string): [Scope, string] {
+  if (e.preference_scope) return JSON.parse(e.preference_scope);
+  const { db } = docs;
+  const id = db.prepare('SELECT id FROM genres WHERE former=?').get(genre)?.id;
+  if (id) return ['genre', String(id)];
+  const style = db.prepare("SELECT id FROM style_profiles WHERE language='zh-CN' AND former=?").get(genre);
+  return ['style', String(style?.id ?? '')];
+}
 export function feedback(docs: Documents, id: string, data: Fields) {
   const db = docs.db;
   return transaction(db, () => {
@@ -112,36 +124,38 @@ export function feedback(docs: Documents, id: string, data: Fields) {
     );
     let topic = null,
       rev = null,
+      saved: string | null = e.preference_scope,
       material = null;
     if (decision === 'preference' || disable) {
       ensure(e.actor === 'author' && ['wording', 'delete'].includes(e.kind), '仅人工表达修改可确认偏好');
       topic = disable ? e.topic : required(data.topic);
-      const prior = db
-        .prepare(
-          "SELECT revision,advice,active FROM style_preferences WHERE language='zh-CN' AND genre=? AND topic=? ORDER BY revision DESC LIMIT 1",
-        )
-        .get(doc.genre, topic);
+      const stored = one<{ genre: string }>(db, 'SELECT genre FROM documents WHERE id=?', id).genre;
+      let scope: Scope, target: string;
+      if (disable) [scope, target] = recordedScope(docs, e, stored);
+      else {
+        ensure(data.scope || doc.genre_id, '这篇稿件没有体裁，请选择偏好的适用范围');
+        scope = choice(data.scope ?? 'genre', scopes);
+        target =
+          scope === 'global'
+            ? ''
+            : scope === 'genre'
+              ? getGenre(db, string(data.target) || (doc.genre_id ?? '')).id
+              : getStyle(db, string(data.target)).id;
+      }
+      const prior = latestPreference(db, scope, target, topic);
       if (disable)
         ensure(
           prior?.revision === e.preference_revision && prior.active,
           '偏好已有新版，请在写作风格中管理',
         );
       else ensure(!prior?.active, '已有同名偏好，请在写作风格中核对');
-      rev = Number(prior?.revision ?? 0) + 1;
-      db.prepare("INSERT OR IGNORE INTO style_profiles VALUES(?,'zh-CN',?)").run(
-        randomUUID(),
-        doc.genre,
-      );
-      db.prepare(
-        "INSERT INTO style_preferences(language,genre,topic,revision,advice,reason,active) VALUES('zh-CN',?,?,?,?,?,?)",
-      ).run(
-        doc.genre,
+      rev = savePreference(db, scope, target, {
         topic,
-        rev,
-        disable ? String(prior?.advice) : required(data.advice),
-        disable ? '撤回编辑偏好' : '作者从修订记录独立确认',
-        Number(!disable),
-      );
+        advice: disable ? prior!.advice : required(data.advice),
+        reason: disable ? '撤回编辑偏好' : '作者从修订记录独立确认',
+        active: !disable,
+      });
+      saved = JSON.stringify([scope, target]);
     } else if (decision === 'fact') {
       ensure(
         e.actor === 'author' && data.confirm === true && ['wording', 'fact'].includes(e.kind),
@@ -165,8 +179,8 @@ export function feedback(docs: Documents, id: string, data: Fields) {
       }
     }
     db.prepare(
-      'UPDATE edit_events SET decision=?,topic=?,preference_revision=?,material=? WHERE id=?',
-    ).run(decision, topic, rev, material, e.id);
+      'UPDATE edit_events SET decision=?,topic=?,preference_revision=?,preference_scope=?,material=? WHERE id=?',
+    ).run(decision, topic, rev, saved, material, e.id);
     db.prepare('UPDATE documents SET revision=revision+1 WHERE id=?').run(id);
     docs.event(id, 'feedback-' + decision);
     return { ok: true };

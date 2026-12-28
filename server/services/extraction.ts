@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import { choice, ensure, fields, one, InputError } from './common';
-import { required, appendRule, type Profile } from './decisions';
+import { choice, ensure, fields, InputError } from './common';
+import { required, appendRule } from './decisions';
+import { getStyle } from './profiles';
 import { Documents } from './documents';
 import { Materials } from './materials';
 import { eligible, finishJob } from './analysis';
@@ -16,7 +17,7 @@ export const prompts = {
 export function extract(
   docs: Documents,
   run: string,
-  genre: string,
+  style: string | null,
   kind: 'rules' | 'facts',
   sources: Source[],
   content: string,
@@ -59,11 +60,7 @@ export function extract(
         evidence.some((e) => e.verdict === 'support'),
         '归纳缺少支持证据',
       );
-      const p = one<Profile>(
-        db,
-        "SELECT * FROM style_profiles WHERE language='zh-CN' AND genre=?",
-        genre,
-      );
+      const p = getStyle(db, style ?? '');
       const rule_id = randomUUID();
       db.prepare("INSERT INTO style_rules VALUES(?,?,'manual')").run(rule_id, p.id);
       appendRule(

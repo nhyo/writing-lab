@@ -1,6 +1,7 @@
 'use strict';
 const StyleLab = (() => {
   let id = '',
+    genre = '',
     view,
     tab = '统计概览';
   const tabs = ['统计概览', '规则与反例', '我的偏好', '来源与快照'];
@@ -9,8 +10,9 @@ const StyleLab = (() => {
   const b = (act, label, v = '', cls = '') => button('style-' + act, label, v, cls);
   const fmt = (x) => (x == null ? '—' : Number(x.toFixed(2)).toString());
   const stamp = (x) => new Date(x.replace(' ', 'T') + 'Z').toLocaleString('zh-CN', { hour12: false });
-  const read = (data = {}) => api('style/view', { profile: id, ...data });
-  const profiles = () => state.profiles.filter((p) => p.language === 'zh-CN');
+  const read = (data = {}) => api('style/view', { profile: id, genre, ...data });
+  const profiles = () =>
+    state.profiles.filter((p) => p.language === 'zh-CN' && (!p.archived || p.id === id));
   const alternatives = () => profiles().filter((p) => p.id !== id && p.samples.length);
   const save = async (data) => {
     const result = await api('style/change', { profile: id, token: view?.token, ...data });
@@ -27,29 +29,29 @@ const StyleLab = (() => {
   }
   function draw() {
     const top = heading(
-      '按体裁查看中文样本。每篇文章等权，点击数字可核对原句。',
-      b('scene', '＋ 新建体裁'),
+      '风格是你选定的一组参考文章，可以包含不同体裁。每篇等权，点击数字可核对原句。',
+      b('scene', '＋ 新建风格'),
     );
     if (!view)
       return (
         top +
         empty(
-          '还没有可统计的中文样本',
-          '导入自己的中文文章，或新建体裁，先记录想保留的写作偏好。',
-          button('new', '添加文章', '', 'primary'),
+          '还没有写作风格',
+          '新建一个风格，再加入想参考的文章，也可以先记录写作偏好。',
+          b('scene', '新建第一个风格', '', 'primary'),
         )
       );
     return (
       top +
       `<section class="scene spread"><div class="row"><select aria-label="选择档案" id="style-profile">${profiles()
-        .map((p) => `<option value="${p.id}" ${p.id === id ? 'selected' : ''}>${esc(p.genre)}</option>`)
+        .map((p) => `<option value="${p.id}" ${p.id === id ? 'selected' : ''}>${esc(p.name)}</option>`)
         .join(
           '',
         )}</select>${tag(view.samples.length + ' 篇样本', 'good')}<small>${view.samples.reduce((n, s) => n + s.count, 0)} 句</small></div>
- <div class="row">${alternatives().length ? b('cross', '参考其他体裁') : ''}${b('snapshot', '保存快照', '', 'primary')}</div></section>
+ <div class="row">${alternatives().length ? b('cross', '参考其他风格') : ''}${b('snapshot', '保存快照', '', 'primary')}</div></section>
  <div class="style-tabs">${tabs.map((t) => b('tab', t, t, t === tab ? 'chosen' : '')).join('')}</div>
  ${view.omitted ? `<div class="note">当前组合未使用 ${view.omitted} 篇可用文章。 ${b('reset', '恢复全部可用文章', '', 'link')}</div>` : ''}
- ${!view.samples.length ? `<div class="note">${esc(view.profile.genre)} 还没有有效样本。${alternatives().length ? '其他体裁的写法可能有差异，可手选参考或继续使用空档案。' : '可添加同体裁中文样本，或继续记录偏好。'}</div>` : ''}
+ ${!view.samples.length ? `<div class="note">「${esc(view.profile.name)}」还没有有效样本。${alternatives().length ? '可手选参考其他风格，或继续记录偏好。' : '可加入中文文章，或继续记录偏好。'}</div>` : ''}
  ${[overview, rules, preferences, history][tabs.indexOf(tab)]()}`
     );
   }
@@ -110,17 +112,19 @@ const StyleLab = (() => {
       list
         .map(
           (x) =>
-            `<div class="spread decision"><div>${tag(x.topic, 'good')}　${esc(x.advice)}</div>${x.source === '本次' ? tag(x.source) : b(x.source === '归纳' ? 'reviews' : 'log', x.source + ' · 第 ' + x.revision + ' 版', x.source === '归纳' ? x.id : String(view.preferences.findIndex((p) => p.topic === x.topic && p.genre === x.id && p.revision === x.revision)), 'link')} </div>`,
+            `<div class="spread decision"><div>${tag(x.topic, 'good')}　${esc(x.advice)}</div>${x.source === '本次' ? tag(x.source) : b(x.source === '归纳' ? 'reviews' : 'log', x.source + ' · 第 ' + x.revision + ' 版', x.source === '归纳' ? x.id : String(view.preferences.findIndex((p) => p.topic === x.topic && p.scope === x.scope && p.target === x.id && p.revision === x.revision)), 'link')} </div>`,
         )
         .join('') || '<p>还没有生效的写作要求。</p>'
     );
   }
+  const scopeLabel = (p) => ({ global: '全局中文', genre: '体裁 · ' + p.label, style: '风格 · ' + p.label })[p.scope];
   const logLine = (p) =>
-    `<p>${stamp(p.created)} · ${p.genre ? esc(p.genre) : '全局中文'} · ${esc(p.topic)} · 第 ${p.revision} 版 · ${p.active ? '保存' : '撤销'}<br>${esc(p.advice)}　依据为“${esc(p.reason)}”</p>`;
+    `<p>${stamp(p.created)} · ${esc(scopeLabel(p))} · ${esc(p.topic)} · 第 ${p.revision} 版 · ${p.active ? '保存' : '撤销'}<br>${esc(p.advice)}　依据为“${esc(p.reason)}”</p>`;
   function preferences() {
-    return `<section class="card"><div class="spread"><h2>当前采用的写法</h2>${b('trial', '试填本次要求')}</div><p>主题同名时，依次采用本次要求、体裁偏好、全局中文偏好和已确认的归纳。</p>${choices(view.choices)}</section>
+    return `<section class="card"><div class="spread"><h2>当前采用的写法</h2>${b('trial', '试填本次要求')}</div><p>主题同名时，依次采用本次要求、风格偏好、体裁偏好、全局中文偏好和已确认的归纳。</p>
+ <label class="preview-genre">假设草稿体裁<select id="style-genre">${[['', '未指定'], ...activeGenres(genre).map((g) => [g.id, g.name])].map(([key, name]) => `<option value="${esc(key)}" ${key === genre ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>${choices(view.choices)}</section>
  <section class="card"><div class="spread"><h2>独立偏好</h2>${b('pref', '＋ 记录偏好', '', 'primary')}</div><p>只记录你的选择，保留原有统计。相同范围和主题会追加一个版本。</p>
- ${view.current.map((p, i) => (p.active ? `<div class="decision spread"><div>${tag(p.genre || '全局中文')} ${esc(p.topic)} · ${esc(p.advice)}</div><div class="row">${b('pref', '修改', i, 'compact')}${b('withdraw', '撤销', i, 'compact')}</div></div>` : '')).join('')}
+ ${view.current.map((p, i) => (p.active ? `<div class="decision spread"><div>${tag(scopeLabel(p))} ${esc(p.topic)} · ${esc(p.advice)}</div><div class="row">${b('pref', '修改', i, 'compact')}${b('withdraw', '撤销', i, 'compact')}</div></div>` : '')).join('')}
  <details><summary>选择记录 · ${view.preferences.length}</summary>${view.preferences.map(logLine).join('')}</details></section>`;
   }
   function history() {
@@ -226,6 +230,7 @@ const StyleLab = (() => {
  ${snapshot ? b('restore', '回退到此组合', key, 'primary') : openDoc(key, '打开文章，调整风格用途')}`,
     );
   }
+  const prefScope = (p) => ({ scope: p.scope, topic: p.topic, ...(p.scope === 'genre' ? { genre: p.target } : {}) });
   async function handle(act, v) {
     const [rid, arg] = v.split(',');
     const r = view?.rules.find((x) => x.rule_id === rid);
@@ -236,7 +241,7 @@ const StyleLab = (() => {
         render();
         break;
       case 'scene':
-        return form('新建或打开体裁', input('genre', '中文体裁'), '打开档案', (data) => {
+        return form('新建风格', input('name', '风格名称'), '创建风格', (data) => {
           tab = tabs[0];
           return save({ action: 'scene', ...data });
         });
@@ -247,14 +252,14 @@ const StyleLab = (() => {
         );
       case 'cross':
         return panel(
-          '手选参考体裁',
+          '手选参考风格',
           `<p>仅在此处查看，不改变当前统计、规则或授权。</p><div class="actions">${alternatives()
-            .map((p) => b('borrow', p.genre + ' · ' + p.samples.length + ' 篇', p.id))
+            .map((p) => b('borrow', p.name + ' · ' + p.samples.length + ' 篇', p.id))
             .join('')}</div>`,
         );
       case 'borrow': {
         const data = await read({ other: v });
-        return panel('参考 · ' + data.source.genre, overview(data, v));
+        return panel('参考 · ' + data.source.name, overview(data, v));
       }
       case 'trace':
         return trace(v);
@@ -307,17 +312,26 @@ const StyleLab = (() => {
         return form(
           v ? '修改偏好' : '记录偏好',
           (v
-            ? `<p>${esc(pref.genre || '全局中文')} · ${esc(pref.topic)}</p>`
-            : select('scope', '适用范围', { genre: view.profile.genre, global: '全局中文' }) +
+            ? `<p>${esc(scopeLabel(pref))} · ${esc(pref.topic)}</p>`
+            : select(
+                'range',
+                '适用范围',
+                Object.fromEntries([
+                  ['style', '本风格 · ' + view.profile.name],
+                  ...activeGenres().map((g) => ['genre:' + g.id, '体裁 · ' + g.name]),
+                  ['global', '全局中文'],
+                ]),
+                genre ? 'genre:' + genre : 'style',
+              ) +
               input('topic', '主题')) +
             input('advice', '写作要求', v ? pref.advice : '') +
             input('reason', '选择理由'),
           '保存偏好',
-          (x) =>
+          ({ range, ...x }) =>
             save({
               action: 'preference',
               active: true,
-              ...(v ? { scope: pref.genre ? 'genre' : 'global', topic: pref.topic } : {}),
+              ...(v ? prefScope(pref) : { scope: range.split(':')[0], genre: range.split(':')[1] }),
               ...x,
             }),
         );
@@ -325,8 +339,7 @@ const StyleLab = (() => {
         return form('撤销 · ' + pref.topic, input('reason', '撤销理由'), '确认撤销', (x) =>
           save({
             action: 'preference',
-            scope: pref.genre ? 'genre' : 'global',
-            topic: pref.topic,
+            ...prefScope(pref),
             active: false,
             ...x,
           }),
@@ -356,6 +369,11 @@ const StyleLab = (() => {
     if (e.target.id === 'style-profile')
       run(async () => {
         id = e.target.value;
+        await refresh();
+      });
+    if (e.target.id === 'style-genre')
+      run(async () => {
+        genre = e.target.value;
         await refresh();
       });
   });

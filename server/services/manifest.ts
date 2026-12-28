@@ -3,13 +3,15 @@ import { match, type Purpose } from './matching';
 import type { Provider, RequestBody } from './provider';
 import { prompts } from './extraction';
 import type { Documents } from './documents';
-import { task, readDraft } from './tasks';
+import { task, readDraft, type Card } from './tasks';
 import { deepSeekUrl } from './provider';
 
 export type Selection = {
   task: string;
   revision: number;
   purpose: Purpose;
+  // Where extracted rules go. It may differ from the style of the draft.
+  style?: string;
   keys: string[];
   experiment?: string;
   span?: unknown;
@@ -44,10 +46,12 @@ export function experiments(provider: Provider) {
   if (provider.model === 'deepseek-v4-pro') return Object.keys(variants);
   return [];
 }
+export const targetCard = (card: Card, purpose: Purpose, style = ''): Card =>
+  purpose === 'rules' && style ? { ...card, style } : card;
 export const maxInput = 16000;
 export function prepare(docs: Documents, provider: Provider, s: Selection) {
   const current = task(docs.db, s.task);
-  const { card } = current;
+  const card = targetCard(current.card, s.purpose, s.style);
   ensure(current.revision === s.revision, '任务已变化，请重新预览');
   const draft = s.purpose === 'draft';
   ensure(s.span === undefined || draft, '仅起草允许使用正文片段');
@@ -83,7 +87,9 @@ export function prepare(docs: Documents, provider: Provider, s: Selection) {
         ? 'profile'
         : 'plain'
     : 'unknown';
-  const { assistance, ...requirements } = card;
+    // Local ids and the private style name are not part of the request.
+  const { assistance, genreId, style, styleName, topic, genre, ...rest } = card;
+  const requirements = { topic, ...(genre ? { genre } : {}), ...rest };
   const payload = draft
     ? {
         要求: requirements,
@@ -113,7 +119,11 @@ export function prepare(docs: Documents, provider: Provider, s: Selection) {
   ensure(size <= maxInput, '超过 16000 字符的输入预算，请减少选材或缩短任务要求');
   const fingerprint = digest(
     JSON.stringify([
-      draft ? [s.task, current.revision, ...(passage ? [passage.span] : [])] : null,
+      draft
+        ? [s.task, current.revision, ...(passage ? [passage.span] : [])]
+        : s.purpose === 'rules'
+          ? [card.style]
+          : null,
       s.purpose,
       provider.name,
       provider.baseUrl,
@@ -160,5 +170,6 @@ export function prepare(docs: Documents, provider: Provider, s: Selection) {
     experiment,
     control,
     span: passage?.span,
+    style: card.style,
   };
 }

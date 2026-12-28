@@ -17,6 +17,8 @@ import { compareVersions } from './services/changes';
 import { revisionView, reviseDraft } from './services/revisions';
 import { readDraft, saveDraft } from './services/tasks';
 import { mergeDraft } from './services/draft-merge';
+import { changeGenre, genres } from './services/genres';
+import { changeMembers, changeStyle } from './services/profiles';
 
 export function buildApp(folder?: string, provider?: Provider, detector?: Detector) {
   const app = Fastify({ bodyLimit: 32 * 1024 * 1024, logger: false });
@@ -120,6 +122,9 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
   route('POST', '/api/revisions/:id/diff', ({ docs }, req) =>
     compareVersions(docs, id(req), fields(req.body)),
   );
+  route('POST', '/api/genres', ({ db }, req) => changeGenre(db, fields(req.body)));
+  route('POST', '/api/styles', ({ db }, req) => changeStyle(db, fields(req.body)));
+  route('POST', '/api/styles/members', ({ db }, req) => changeMembers(db, fields(req.body)));
   route('POST', '/api/style/view', ({ db }, req) => styleView(db, fields(req.body)));
   route('POST', '/api/style/change', ({ db }, req) => styleChange(db, fields(req.body)));
   route('POST', '/api/local-review', ({ selfCheck }, req) => selfCheck(fields(req.body)));
@@ -149,6 +154,7 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
   route('GET', '/api/library', ({ docs, db, materials }) => ({
     documents: docs.list(),
     profiles: profiles(db),
+    genres: genres(db),
     materials: materials.list(),
     experiments: experiments(docs),
     pending: pending(docs).length,

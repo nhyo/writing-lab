@@ -26,7 +26,7 @@ function setup(t, body = original) {
     },
   };
   const writing = new Writing(docs, provider, 1000);
-  const card = writing.save({ topic: '开发日志', assistance: 'draft' });
+  const card = writing.save({ topic: '开发日志', genre: '技术随笔', assistance: 'draft' });
   const manual = (body) => writing.manual({ task: card.id, revision: 1, body });
   const { id, version } = manual(body);
   const view = () => revisionView(docs, id);
@@ -63,7 +63,7 @@ test('R01 历史稿追加、过期写入、恢复、跨文章隔离和重启', (
   assert.equal(view().version.restored_from, version);
   assert.equal(view().versions.length, 3);
   assert.equal(
-    db.prepare('SELECT count(*) n FROM style_profile_sources WHERE document_id=?').get(id).n,
+    db.prepare('SELECT count(*) n FROM style_memberships WHERE document_id=?').get(id).n,
     0,
   );
   assert.equal(db.prepare('SELECT count(*) n FROM material_evidence').get().n, 0);

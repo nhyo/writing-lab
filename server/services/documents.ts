@@ -10,6 +10,7 @@ import {
   choice,
   digest,
   string,
+  docColumns,
   fields,
   rows,
   one,
@@ -18,21 +19,15 @@ import {
   type Doc,
 } from './common';
 import { segment, refresh, eligible } from './analysis';
+import { pickGenre } from './genres';
+import { addMember, getStyle } from './profiles';
 
 const origins = ['original', 'ai', 'translated', 'excerpt', 'external', 'unknown'] as const;
 const languages = ['zh-CN', 'en', 'und'] as const;
-function classify(body: string) {
+function detectLanguage(body: string) {
   const han = (body.match(/\p{Script=Han}/gu) || []).length;
   const words = (body.match(/[A-Za-z]+/g) || []).length;
-  const language = han && (han >= words || /[。！？]/u.test(body)) ? 'zh-CN' : words ? 'en' : 'und';
-  const genre = /实验|报告|数据分析/.test(body)
-    ? '课程报告'
-    : /接口|代码|开发|API|程序/.test(body)
-      ? '技术随笔'
-      : /尊敬的|此致|敬礼/.test(body)
-        ? '正式邮件'
-        : '待分类';
-  return { language, genre };
+  return han && (han >= words || /[。！？]/u.test(body)) ? 'zh-CN' : words ? 'en' : 'und';
 }
 function text(raw: unknown) {
   ensure(
@@ -117,30 +112,44 @@ export class Documents {
   create(data: Fields, area = 'library', fileId: string | null = null) {
     const body = text(data.body),
       id = uuid(),
-      auto = classify(body);
+      auto = { language: detectLanguage(body) };
     const origin = choice(data.origin ?? 'original', origins);
     const language = choice(data.language || auto.language, languages);
-    const genre = string(data.genre, auto.genre);
+    // Old experiments are archives and never join the catalogue.
+    const genre = area === 'legacy' ? null : (pickGenre(this.db, data) ?? null);
     this.db
       .prepare(
-        `INSERT INTO documents(id,user_id,title,language,genre,metadata,area,origin,basis) VALUES(?,?,?,?,?,?,?,?,?)`,
+        `INSERT INTO documents(id,user_id,title,language,genre,metadata,area,origin,basis,genre_id,genre_basis,genre_set)
+        VALUES(?,?,?,?,?,?,?,?,?,?,?,CURRENT_TIMESTAMP)`,
       )
       .run(
         id,
         this.store.user,
         string(data.title, '未命名文章'),
         language,
-        genre,
+        area === 'library' ? '' : (genre?.name ?? ''),
         JSON.stringify({ ...this.metadata(data), auto }),
         area,
         origin,
         area === 'legacy' ? 'legacy' : data.origin ? 'user' : 'default',
+        genre?.id ?? null,
+        genre && (area === 'library' ? 'user' : 'task'),
       );
     this.setTags(id, data.tags);
     const version = this.append(id, body, origin, fileId);
     if (data.source) this.link(id, string(data.source));
+    if (data.styles !== undefined) {
+      ensure(Array.isArray(data.styles) && data.styles.length <= 100);
+      for (const style of data.styles) addMember(this.db, getStyle(this.db, string(style)), id);
+    }
     this.event(id, 'created');
     return { id, version, duplicate: false };
+  }
+  // Classification is separate from the text. No analysis, permission or style is touched here.
+  setGenre(id: string, genre: string | null, basis: 'user' | 'legacy' = 'user') {
+    this.db
+      .prepare('UPDATE documents SET genre_id=?,genre_basis=?,genre_set=CURRENT_TIMESTAMP WHERE id=?')
+      .run(genre, genre && basis, id);
   }
   private link(targetId: string, sourceId: string) {
     const source = getDoc(this.db, sourceId);
@@ -231,14 +240,15 @@ export class Documents {
     ).map((r) => r.id);
   }
   list() {
-    return rows<Doc>(
+    return rows<Doc & { styles: string }>(
       this.db,
-      `SELECT d.*,v.number,r.gptzero,r.turnitin,r.passed,(SELECT label FROM local_reviews WHERE version_id=v.id) label,substr(v.body,1,95) preview,
+      `SELECT ${docColumns},v.number,(SELECT json_group_array(m.profile_id) FROM style_memberships m WHERE m.document_id=d.id) styles,r.gptzero,r.turnitin,r.passed,(SELECT label FROM local_reviews WHERE version_id=v.id) label,substr(v.body,1,95) preview,
       (SELECT group_concat(t.name,'，' ORDER BY dt.rowid) FROM tags t JOIN document_tags dt ON t.id=dt.tag_id WHERE dt.document_id=d.id) tags,
       (SELECT status FROM analysis_jobs WHERE version_id=v.id AND purpose='style' AND revision=v.style_rev) style,
       (SELECT status FROM analysis_jobs WHERE version_id=v.id AND purpose='material' AND revision=v.material_rev) material
-      FROM documents d JOIN document_versions v ON v.id=d.current_id LEFT JOIN version_reports r ON r.version_id=v.id ORDER BY d.updated_at DESC,d.rowid DESC`,
-    );
+      FROM documents d JOIN document_versions v ON v.id=d.current_id LEFT JOIN genres g ON g.id=d.genre_id
+      LEFT JOIN version_reports r ON r.version_id=v.id ORDER BY d.updated_at DESC,d.rowid DESC`,
+    ).map((d) => ({ ...d, styles: JSON.parse(d.styles) as string[] }));
   }
   setReport(id: string, data: Fields) {
     const db = this.db;
@@ -313,27 +323,26 @@ export class Documents {
         const body = text(data.body ?? old.body);
         const origin = choice(data.origin ?? doc.origin, origins);
         const lang = choice(data.language ?? doc.language, languages);
-        const genre = string(data.genre, doc.genre);
+        const genre = pickGenre(db, data, doc.genre_id);
         const meta = { ...JSON.parse(doc.metadata), ...data };
         const title = string(data.title, doc.title);
         db.prepare(
-          `UPDATE documents SET title=?,genre=?,language=?,metadata=?,origin=?,basis=CASE WHEN origin<>? THEN 'user' ELSE basis END WHERE id=?`,
+          `UPDATE documents SET title=?,language=?,metadata=?,origin=?,basis=CASE WHEN origin<>? THEN 'user' ELSE basis END WHERE id=?`,
         ).run(
           title,
-          genre,
           lang,
-          JSON.stringify({ ...this.metadata(meta), auto: classify(body) }),
+          JSON.stringify({ ...this.metadata(meta), auto: JSON.parse(doc.metadata).auto }),
           origin,
           origin,
           id,
         );
+        if (genre !== undefined && (genre?.id ?? null) !== doc.genre_id) this.setGenre(id, genre?.id ?? null);
         if (data.tags !== undefined) this.setTags(id, data.tags);
         if (body !== old.body) {
           const existing = this.duplicate(body);
           ensure(!existing || existing.document_id === id, '正文已在其他文章或历史中，不能重复计入');
           this.append(id, body, origin);
         } else if (origin !== doc.origin || lang !== doc.language) refresh(db, id);
-        else if (genre !== doc.genre) refresh(db, id, ['style']);
         if (data.source) this.link(id, string(data.source));
       } else if (action === 'restore') {
         const prior = getVersion(db, string(data.version));

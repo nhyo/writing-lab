@@ -7,6 +7,8 @@ const { Documents } = require('../dist/services/documents');
 const { localReview } = require('../dist/services/local-review');
 const { impact, remove } = require('../dist/services/cleanup');
 const { match } = require('../dist/services/matching');
+const { findGenre } = require('../dist/services/genres');
+const { join } = require('./fixtures/styles.cjs');
 const { DatabaseSync } = require('node:sqlite');
 
 function setup(t) {
@@ -30,7 +32,15 @@ function setup(t) {
   const run = (score) =>
     localReview(docs, async () => ({ model: 'fixture', scores: [score], tokens: 11 }));
   const sources = (purpose = 'draft') =>
-    match(docs, { genre: info.genre, topic: '校园地图' }, purpose).sources;
+    match(
+      docs,
+      {
+        genreId: findGenre(db, info.genre)?.id ?? null,
+        style: purpose === 'rules' ? join(db, '冬季', ...docs.list().map((d) => d.id)) : null,
+        topic: '校园地图',
+      },
+      purpose,
+    ).sources;
   return { db, store, docs, info, change, run, sources };
 }
 function report(docs, d, gptzero = '', turnitin = '') {
@@ -128,27 +138,29 @@ test('外检按版本核对，拒绝过期、跨文章、缺失及无效平台�
   assert.equal(docs.detail(first.id).report.passed, 1);
   assert.equal(docs.detail(second.id).report, undefined);
 });
-test('升级第 10 版文库撤下仅由本机 Human 纳入的样本，保留原稿与自检', async (t) => {
-  const { db, docs, run, info, sources } = setup(t);
-  db.exec(
-    'DROP TABLE draft_merges; DROP TABLE writing_drafts; DROP TABLE experiment_pairs; DROP TABLE edit_events; DROP TABLE revision_proposals; DROP TABLE revision_runs; DROP TABLE locked_ranges; DROP TABLE model_settings; DROP TABLE version_reports; DROP VIEW style_candidates; PRAGMA user_version=10',
-  );
-  const sql = fs.readFileSync('server/db/migrations/010-local-reviews.sql', 'utf8');
-  db.exec(sql.slice(sql.indexOf('CREATE VIEW style_candidates')));
-  const original = docs.import({ ...info, origin: 'original', body: '作者记录校园地图。' });
-  const d = docs.import(info);
-  const { refresh, upgradeStatistics } = require('../dist/services/analysis');
-  await run(0.95)(d);
-  refresh(db, d.id, ['style']);
-  assert.equal(sources().filter((s) => s.kind === 'example').length, 2);
-  migrate(db);
-  upgradeStatistics(db);
-  assert.deepEqual(
-    sources().map((s) => s.document),
-    [original.id],
-  );
-  assert.equal(docs.detail(d.id).review.label, 'Human');
-  assert.equal(docs.detail(d.id).report, undefined);
+test('升级第 10 版文库撤下仅由本机 Human 纳入的样本，保留原稿与自检', (t) => {
+  const { open, article } = require('./fixtures/legacy-library.cjs');
+  const { upgradeStatistics } = require('../dist/services/analysis');
+  const dir = fs.mkdtempSync(path.resolve('private/check-v10-'));
+  const old = open(dir, 10);
+  old.exec("BEGIN; INSERT INTO users(user_id) VALUES('author')");
+  article(old, 'own', '技术随笔', '作者记录校园地图。');
+  article(old, 'machine', '技术随笔', '记录校园地图。核对楼层。', { origin: 'ai', sample: true });
+  old.exec("INSERT INTO local_reviews VALUES('machine-v1','fixture',11,'[0.95]',0.95,'Human'); COMMIT");
+  assert.equal(old.prepare('SELECT count(*) n FROM style_candidates').get().n, 2);
+  old.close();
+  const docs = new Documents(openStore(dir));
+  t.after(() => {
+    docs.db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  upgradeStatistics(docs.db);
+  const { genre_id: genreId } = docs.detail('own').doc;
+  const examples = (card) => match(docs, { topic: '校园地图', ...card }, 'draft').sources;
+  assert.deepEqual(examples({ genreId, style: null }).map((s) => s.document), ['own']);
+  assert.deepEqual(examples({ genreId, style: 'p-技术随笔' }).map((s) => s.document), ['own']);
+  assert.equal(docs.detail('machine').review.label, 'Human');
+  assert.equal(docs.detail('machine').report, undefined);
 });
 test('自检失败不覆盖，过期异步结果不写入，窗口按词元加权', async (t) => {
   const { docs, info, run, change } = setup(t);

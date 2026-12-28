@@ -7,6 +7,7 @@ const { Documents } = require('../dist/services/documents');
 const { upgradeStatistics } = require('../dist/services/analysis');
 const { describe } = require('../dist/services/statistics');
 const { samplesFor } = require('../dist/services/samples');
+const { join } = require('./fixtures/styles.cjs');
 function setup(t) {
   const dir = fs.mkdtempSync(path.resolve('private/style-test-'));
   const docs = new Documents(openStore(dir)),
@@ -16,9 +17,13 @@ function setup(t) {
     db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   });
-  const add = (body, genre = '随笔') => docs.import({ body, genre, language: 'zh-CN' });
+  const add = (body, genre = '随笔') => {
+    const d = docs.import({ body, genre, language: 'zh-CN' });
+    join(db, '随笔', d.id);
+    return d;
+  };
   const change = (id, data) => docs.change(id, { revision: docs.detail(id).doc.revision, ...data });
-  const profile = () => db.prepare('SELECT id FROM style_profiles WHERE genre=?').get('随笔').id;
+  const profile = () => db.prepare('SELECT id FROM style_profiles WHERE name=?').get('随笔').id;
   const read = () => samplesFor(db, profile());
   return { dir, docs, db, add, change, profile, read };
 }
@@ -131,15 +136,23 @@ test('S06–07 优先级、跨体裁隔离、独立选择和删除唯一支持�
     { show, write } = actions(db, rule);
   write({ action: 'status', rule, status: 'confirmed' });
   const pref = (scope, active = true) =>
-    write({ action: 'preference', topic: '开头', scope, active, advice: scope, reason: '本人决定' });
+    write({ action: 'preference', topic: '开头', scope, active, advice: scope, reason: '本人决定', genre });
+  const genre = docs.detail(a.id).doc.genre_id;
   pref('global');
   pref('genre');
-  assert.equal(show().choices[0].source, '体裁偏好');
-  assert.equal(show({ topic: '开头', advice: '直接进入正文' }).choices[0].source, '本次');
-  assert.equal(show().choices[0].source, '体裁偏好');
-  pref('genre', false);
+  // 体裁偏好只在指定体裁时生效，风格偏好优先于它。
   assert.equal(show().choices[0].source, '全局偏好');
-  const scene = write({ action: 'scene', genre: '技术随笔' });
+  assert.equal(show({ genre }).choices[0].source, '体裁偏好');
+  pref('style');
+  assert.equal(show({ genre }).choices[0].source, '风格偏好');
+  assert.deepEqual(show({ genre }).choices[0].over, ['归纳', '全局偏好', '体裁偏好']);
+  assert.equal(show({ topic: '开头', advice: '直接进入正文' }).choices[0].source, '本次');
+  assert.equal(show().choices[0].source, '风格偏好');
+  pref('style', false);
+  assert.equal(show({ genre }).choices[0].source, '体裁偏好');
+  pref('genre', false);
+  assert.equal(show({ genre }).choices[0].source, '全局偏好');
+  const scene = write({ action: 'scene', name: '技术随笔' });
   const target = actions(db, scene.id);
   assert.equal(target.show().samples.length, 0);
   assert.equal(target.show({ other: rule }).samples.length, 1);
@@ -148,7 +161,7 @@ test('S06–07 优先级、跨体裁隔离、独立选择和删除唯一支持�
   assert.throws(() => target.write({ action: 'status', rule, status: 'confirmed' }));
   docs.import({ body: 'This is English.', language: 'en' });
   assert.throws(() =>
-    target.show({ other: db.prepare("SELECT id FROM style_profiles WHERE language='en'").get().id }),
+    target.show({ other: 'missing' }),
   );
   remove(docs, a.id, impact(docs, a.id).key);
   assert.equal(show().rules[0].active, false);

@@ -4,6 +4,7 @@ import { transaction } from '../db/connection';
 import { lab, measure, definition } from './statistics';
 export { lab };
 import { getDoc, getVersion, rows, purposes, type Purpose, type Segment, type Doc } from './common';
+import type { Style } from './profiles';
 
 export function segment(db: DatabaseSync, version: string, body: string) {
   const statement = db.prepare(
@@ -81,7 +82,6 @@ export function refresh(db: DatabaseSync, id: string, targets: readonly Purpose[
     db.prepare(`UPDATE document_versions SET ${col}=${col}+1 WHERE id=?`).run(doc.current_id);
     const version = getVersion(db, doc.current_id);
     if (purpose === 'style') {
-      db.prepare('DELETE FROM style_profile_sources WHERE document_id=?').run(id);
       db.prepare(
         "DELETE FROM style_observations WHERE job_id IN (SELECT id FROM analysis_jobs WHERE status='invalid')",
       ).run();
@@ -100,14 +100,7 @@ export function refresh(db: DatabaseSync, id: string, targets: readonly Purpose[
       input.length ? 'waiting' : 'excluded',
     );
     if (!input.length || purpose !== 'style') continue;
-    db.prepare('INSERT OR IGNORE INTO style_profiles VALUES(?,?,?)').run(
-      uuid(),
-      doc.language,
-      doc.genre,
-    );
-    db.prepare(
-      'INSERT INTO style_profile_sources SELECT id,?,?,? FROM style_profiles WHERE language=? AND genre=?',
-    ).run(id, version.id, job, doc.language, doc.genre);
+    // One observation per version. Any number of styles read it through their members.
     if (doc.language !== 'zh-CN') continue;
     const result = measure(version.body, input);
     if (!result) continue;
@@ -132,9 +125,12 @@ export function upgradeStatistics(db: DatabaseSync) {
   transaction(db, () => {
     for (const row of rows<{ document_id: string }>(
       db,
-      `SELECT s.document_id FROM style_profile_sources s LEFT JOIN style_observations o USING(job_id)
- LEFT JOIN analysis_inputs i USING(job_id) WHERE s.version_id NOT IN (SELECT version_id FROM style_candidates)
- OR (o.job_id IS NOT NULL AND (i.definition IS NULL OR i.definition<>?))`,
+      `SELECT v.document_id FROM analysis_jobs j JOIN document_versions v ON v.id=j.version_id
+ JOIN documents d ON d.current_id=v.id LEFT JOIN style_observations o ON o.job_id=j.id
+ LEFT JOIN analysis_inputs i ON i.job_id=j.id
+ WHERE j.purpose='style' AND j.revision=v.style_rev AND j.status IN ('waiting','done')
+ AND (v.id NOT IN (SELECT version_id FROM style_candidates)
+ OR (o.job_id IS NOT NULL AND (i.definition IS NULL OR i.definition<>?)))`,
       definition,
     ))
       refresh(db, row.document_id, ['style']);
@@ -142,9 +138,9 @@ export function upgradeStatistics(db: DatabaseSync) {
 }
 
 export function profiles(db: DatabaseSync) {
-  const groups = rows<{ id: string; language: string; genre: string }>(
+  const groups = rows<Style>(
     db,
-    'SELECT * FROM style_profiles ORDER BY genre',
+    'SELECT id,language,name,note,archived,revision FROM style_profiles ORDER BY archived,name',
   );
   return groups.map((p) => {
     const samples = rows<{
@@ -155,9 +151,11 @@ export function profiles(db: DatabaseSync) {
       units: number;
     }>(
       db,
-      `SELECT d.id,d.title,o.metrics,o.sentence_count,o.units FROM style_profile_sources s
-       JOIN documents d ON d.id=s.document_id AND d.current_id=s.version_id
-       JOIN style_observations o ON o.job_id=s.job_id WHERE s.profile_id=? AND NOT EXISTS (SELECT 1 FROM style_omissions x WHERE x.profile_id=s.profile_id AND x.document_id=d.id) ORDER BY d.title`,
+      `SELECT d.id,d.title,o.metrics,o.sentence_count,o.units FROM style_memberships s
+       JOIN style_profiles p ON p.id=s.profile_id JOIN documents d ON d.id=s.document_id AND d.language=p.language
+       JOIN document_versions v ON v.id=d.current_id JOIN analysis_jobs j ON j.version_id=v.id
+       AND j.purpose='style' AND j.revision=v.style_rev AND j.status='done'
+       JOIN style_observations o ON o.job_id=j.id WHERE p.id=? AND NOT EXISTS (SELECT 1 FROM style_omissions x WHERE x.profile_id=p.id AND x.document_id=d.id) ORDER BY d.title`,
       p.id,
     ).map((r) => ({ ...r, metrics: JSON.parse(r.metrics) as number[] }));
     const metrics = lab.features.map(([name, unit], i) => ({
@@ -165,6 +163,9 @@ export function profiles(db: DatabaseSync) {
       unit,
       value: samples.length ? samples.reduce((n, s) => n + s.metrics[i], 0) / samples.length : null,
     }));
-    return { ...p, samples, metrics };
+    const members = Number(
+      db.prepare('SELECT count(*) n FROM style_memberships WHERE profile_id=?').get(p.id)?.n,
+    );
+    return { ...p, members, samples, metrics };
   });
 }

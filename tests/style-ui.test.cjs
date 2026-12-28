@@ -6,21 +6,24 @@ const { chromium } = require('playwright-core');
 const { buildApp } = require('../dist/app');
 const { openStore } = require('../dist/db/connection');
 const { Documents } = require('../dist/services/documents');
+const { join } = require('./fixtures/styles.cjs');
 
 test('S10 档案界面 · 证据、偏好、体裁预览、重启和窄屏回退', async (t) => {
   const dir = fs.mkdtempSync(path.resolve('private/scene-test-'));
   const docs = new Documents(openStore(dir));
-  docs.import({
+  const a = docs.import({
     title: '改造手记',
     genre: '技术随笔',
     body: '为什么要修改？我们反复检查记录。因为不够清楚，所以从第一步重新开始。\n经过测试能正常显示了。',
   });
-  docs.import({
+  const b = docs.import({
     title: '原型记录',
     genre: '技术随笔',
     body: '从这个最简单的原型开始，我们反复检查记录，逐步验证设计。',
   });
-  docs.import({ title: '实验小结', genre: '课程报告', body: '分组得到三份实验数据。' });
+  const c = docs.import({ title: '实验小结', genre: '课程报告', body: '分组得到三份实验数据。' });
+  join(docs.db, '边做边写', a.id, b.id);
+  join(docs.db, '客观简报', c.id);
   docs.db.close();
   let app = buildApp(dir);
   const browser = await chromium.launch(
@@ -53,7 +56,7 @@ test('S10 档案界面 · 证据、偏好、体裁预览、重启和窄屏回退
   const start = async () => {
     await page.goto(await app.listen({ port: 0, host: '127.0.0.1' }));
     await click('写作风格');
-    await page.selectOption('#style-profile', { label: '技术随笔' });
+    await page.selectOption('#style-profile', { label: '边做边写' });
     await see('2 篇样本');
   };
   await start();
@@ -83,7 +86,7 @@ test('S10 档案界面 · 证据、偏好、体裁预览、重启和窄屏回退
   await fill('advice', '先说明背景');
   await fill('reason', '个人选择');
   await click('保存偏好');
-  await see('体裁偏好 · 第 1 版');
+  await see('风格偏好 · 第 1 版');
   await click('试填本次要求');
   await fill('topic', '开头');
   await fill('advice', '先介绍实验');
@@ -95,13 +98,13 @@ test('S10 档案界面 · 证据、偏好、体裁预览、重启和窄屏回退
   await click('预览移除');
   await see('与原文全量重算一致');
   await click('关闭');
-  await click('＋ 新建体裁');
-  await fill('genre', '旅行随笔');
-  await click('打开档案');
+  await click('＋ 新建风格');
+  await fill('name', '旅途见闻');
+  await click('创建风格');
   await see('可手选参考');
-  await click('参考其他体裁');
-  await click('课程报告 · 1 篇');
-  await see('参考 · 课程报告');
+  await click('参考其他风格');
+  await click('客观简报 · 1 篇');
+  await see('参考 · 客观简报');
   await click('关闭');
   await see('0 篇样本');
   await page.goto('about:blank');
@@ -118,7 +121,7 @@ test('S10 档案界面 · 证据、偏好、体裁预览、重启和窄屏回退
   await click('回退到此组合');
   await see('已更新档案');
   await click('我的偏好');
-  await click('体裁偏好 · 第 1 版');
+  await click('风格偏好 · 第 1 版');
   await page.getByRole('dialog').getByText('个人选择').waitFor();
   await click('关闭');
   await click('撤销');

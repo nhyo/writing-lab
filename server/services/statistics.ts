@@ -58,6 +58,8 @@ export type Sample = {
   version: string;
   job: string;
   title: string;
+  genre: string | null;
+  genreName: string;
   metrics: number[];
   obs: (Observation & { text: string })[];
 };

@@ -21,6 +21,18 @@ export function migrate(db: DatabaseSync, folder = join(root, 'server/db/migrati
   const files = readdirSync(folder)
     .filter((f) => f.endsWith('.sql'))
     .sort();
+  // Rebuilding a referenced table needs foreign keys off, otherwise DROP TABLE cascades into
+  // its children. The setting cannot change inside a transaction. Every reference is checked
+  // before the commit instead.
+  const enforced = Number(db.prepare('PRAGMA foreign_keys').get()?.foreign_keys);
+  db.exec('PRAGMA foreign_keys=OFF');
+  try {
+    upgrade(db, folder, files);
+  } finally {
+    db.exec('PRAGMA foreign_keys=' + enforced);
+  }
+}
+function upgrade(db: DatabaseSync, folder: string, files: string[]) {
   transaction(db, () => {
     const version = Number(db.prepare('PRAGMA user_version').get()?.user_version);
     if (version > files.length) throw Error('文库版本较新，请升级应用');

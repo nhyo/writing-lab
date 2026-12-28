@@ -3,7 +3,8 @@ import { getVersion, getDoc, one, rows, ensure } from './common';
 import { Documents } from './documents';
 import { Materials } from './materials';
 import { rhythm } from './matching';
-import type { Card } from './tasks';
+import { readCard } from './tasks';
+import { preferenceByRef } from './decisions';
 
 type Ref = {
   slot: string;
@@ -23,7 +24,8 @@ export function review(docs: Documents, id: string, version?: string) {
     id,
   );
   ensure(r.output, '成稿已移除');
-  const card: Card = JSON.parse(r.card);
+  const card = readCard(db, r.card);
+  const { style } = card;
   const first = getVersion(db, r.output);
   const target = version ? getVersion(db, version) : first;
   ensure(target.document_id === first.document_id);
@@ -38,12 +40,17 @@ export function review(docs: Documents, id: string, version?: string) {
       const stats = rows<{ metrics: string; sample_count: number }>(
         db,
         `SELECT o.metrics,m.sample_count FROM writing_statistics m
-      JOIN style_observations o USING(job_id) JOIN style_profile_sources p USING(job_id)
-      WHERE m.run_id=? AND m.slot=? AND NOT EXISTS
-      (SELECT 1 FROM style_omissions x WHERE x.profile_id=p.profile_id AND x.document_id=p.document_id)
+      JOIN style_observations o USING(job_id) JOIN analysis_jobs j ON j.id=m.job_id
+      JOIN document_versions v ON v.id=j.version_id
+      WHERE m.run_id=? AND m.slot=? AND (? IS NULL OR (
+        EXISTS (SELECT 1 FROM style_memberships x WHERE x.profile_id=? AND x.document_id=v.document_id)
+        AND NOT EXISTS (SELECT 1 FROM style_omissions x WHERE x.profile_id=? AND x.document_id=v.document_id)))
       ORDER BY m.rowid`,
         id,
         s.slot,
+        style,
+        style,
+        style,
       );
       if (stats[0]?.sample_count === stats.length)
         text = rhythm(stats.map((v) => ({ metrics: JSON.parse(v.metrics) })));
@@ -54,30 +61,22 @@ export function review(docs: Documents, id: string, version?: string) {
         facts.push(text);
       }
     } else if (s.preference) {
-      const [genre, topic, version] = JSON.parse(s.preference);
-      const p = db
-        .prepare(
-          "SELECT advice FROM style_preferences WHERE language='zh-CN' AND genre=? AND topic=? AND revision=?",
-        )
-        .get(genre, topic, version);
-      if (p) text = topic + ' · ' + p.advice;
+      const p = preferenceByRef(db, s.preference);
+      if (p) text = p.topic + ' · ' + p.advice;
     } else if (s.version_id && s.segment_id) {
       const v = getVersion(db, s.version_id),
         doc = getDoc(db, v.document_id);
       const seg = eligible(db, doc, 'style').find((x) => x.id === s.segment_id);
-      const inProfile = db
-        .prepare(
-          `SELECT 1 FROM style_profile_sources p WHERE p.version_id=? AND NOT EXISTS
-      (SELECT 1 FROM style_omissions o WHERE o.profile_id=p.profile_id AND o.document_id=p.document_id)`,
-        )
-        .get(v.id);
-      if (
-        seg &&
-        inProfile &&
-        doc.current_id === v.id &&
-        doc.genre === card.genre &&
-        doc.language === 'zh-CN'
-      ) {
+      // Same rule as selection. A style lists its members, otherwise the genre must still match.
+      const allowed = style
+        ? db
+            .prepare(
+              `SELECT 1 FROM style_memberships m WHERE m.profile_id=? AND m.document_id=? AND NOT EXISTS
+      (SELECT 1 FROM style_omissions o WHERE o.profile_id=m.profile_id AND o.document_id=m.document_id)`,
+            )
+            .get(style, doc.id)
+        : card.genreId && doc.genre_id === card.genreId;
+      if (seg && allowed && doc.current_id === v.id && doc.language === 'zh-CN') {
         if (s.rule_id) {
           const rule = db
             .prepare('SELECT topic,advice FROM style_rule_versions WHERE rule_id=? AND revision=?')

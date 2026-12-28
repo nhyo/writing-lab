@@ -76,7 +76,11 @@ test('Chrome 修订历史、局部锁句、比较与恢复、窄屏', async (t) 
   await see('已保存到本机 · 第 2 版');
   assert.equal(await text.inputValue(), '我参与了三组实验。\n我先查了原始数据。');
   await p.locator('#rev-notes summary').click();
-  await click('确认体裁偏好');
+  await click('确认写作偏好');
+  // 稿件没有体裁时不替作者猜测范围。
+  const range = p.locator('#rev-feedback [name=range]');
+  assert.equal(await range.inputValue(), '');
+  await range.selectOption('global');
   await p.getByLabel('偏好名称').fill('开头');
   await p.getByLabel('下次写', { exact: false }).fill('先写检查过程');
   await p.locator('#rev-feedback input[type=checkbox]').check();
