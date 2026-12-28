@@ -199,3 +199,56 @@ test('F09 只学习作者确认过的文章，撤销、停用、排除、删除�
   const same = other.import({ title: target.title, body: target.body }).id;
   assert.ok(!JSON.stringify(find(other, same)).includes('本人样本'));
 });
+test('F09 依据的本人样本被排除后，旧页面上的单篇与批量确认都被拒绝', (t) => {
+  // 找出只有加入本人样本才成为明确首选的文章。
+  const { holdout, fresh } = require('../experiments/genre/samples.cjs');
+  const { names } = require('../experiments/genre/rules.cjs');
+  const ids = Object.fromEntries(Object.entries(names).map(([id, name]) => [name, id]));
+  const setup = () => {
+    const dir = fs.mkdtempSync(path.resolve('private/stale-test-'));
+    const docs = new Documents(openStore(dir));
+    t.after(() => {
+      docs.db.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    });
+    const known = [...samples(), ...fresh()].map((s) => docs.import({ title: s.title, body: s.body, genreId: ids[s.accept[0]] }).id);
+    for (const s of holdout()) docs.import({ title: s.title, body: s.body });
+    return { docs, known };
+  };
+  const exclude = (docs, list) => {
+    for (const id of list)
+      docs.change(id, { action: 'exclude', purpose: 'style', excluded: true, revision: docs.detail(id).doc.revision });
+  };
+  const confirm = (docs, items) =>
+    docs.classify({
+      items: items.map((x) => ({ id: x.id, revision: x.revision, genreId: x.candidates[0].genreId, suggestion: x.key })),
+    }).results;
+  const all = (docs) => {
+    let r;
+    do r = suggestions(docs.db);
+    while (r.pending);
+    return r.items;
+  };
+  // 另一页可能已经重新读取建议，也可能还没有。
+  for (const reload of [true, false]) {
+    const { docs, known } = setup();
+    const seen = all(docs).filter((x) => x.state === 'clear');
+    exclude(docs, known);
+    if (reload) all(docs);
+    const results = confirm(docs, seen);
+    const now = new Map(all(docs).map((x) => [x.id, x]));
+    const lost = results.filter((r) => !r.ok);
+    assert.ok(lost.length >= 3, `应有失去首选的文章，实际拒绝 ${lost.length} 篇`);
+    for (const r of lost) {
+      assert.match(r.error, /建议已更新/);
+      assert.equal(docs.detail(r.id).doc.genre_id, null);
+      assert.notEqual(now.get(r.id).state, 'clear');
+    }
+    // 规则本身仍给出同一首选的文章照常保存。
+    assert.ok(results.some((r) => r.ok));
+  }
+  // 没有变化时，整批确认全部生效。前面确认的文章成为新样本，不影响同一批里后面的文章。
+  const { docs } = setup();
+  const seen = all(docs).filter((x) => x.state === 'clear');
+  assert.ok(confirm(docs, seen).every((r) => r.ok));
+});

@@ -294,3 +294,36 @@ test('F06 未分类页一次点击确认，撤销、改选、新建和跳过，�
   await fits();
   await shot('suggestions-mobile');
 });
+test('F06 F09 另一页排除参考文章后，旧页面的批量确认只保存仍然成立的建议', async (t) => {
+  const { samples, fresh, holdout } = require('../experiments/genre/samples.cjs');
+  const { names } = require('../experiments/genre/rules.cjs');
+  const ids = Object.fromEntries(Object.entries(names).map(([id, name]) => [name, id]));
+  const known = [];
+  const { page, click, documents } = await open(t, {
+    seed(docs) {
+      for (const s of [...samples(), ...fresh()])
+        known.push(docs.import({ title: s.title, body: s.body, genreId: ids[s.accept[0]] }).id);
+      for (const s of holdout()) docs.import({ title: s.title, body: s.body });
+    },
+  });
+  await page.getByRole('button', { name: /^未分类/ }).click();
+  await page.waitForFunction(() => document.querySelectorAll('.hint strong, .hint .primary').length === 20);
+  const before = await page.locator('.hint .primary').count();
+  await click('全选这 20 篇');
+  await page.getByRole('button', { name: `按建议确认 · ${before}` }).waitFor();
+  // 等同于另一个标签页，旧页面没有刷新。
+  await page.evaluate(async (list) => {
+    for (const id of list) {
+      const { doc } = await api('documents/' + id);
+      await api('documents/' + id, { action: 'exclude', purpose: 'style', excluded: true, revision: doc.revision });
+    }
+    await api('suggestions', {});
+  }, known);
+  await click(`按建议确认 · ${before}`);
+  await page.getByText(/篇未修改。.*建议已更新/).first().waitFor();
+  const left = (await documents()).filter((d) => d.area === 'library' && !d.genre_id).length;
+  assert.ok(left > 20 - before && left < 20);
+  // 被拒绝的文章留在未分类页，并换成当前的建议。
+  await page.waitForFunction((n) => document.querySelectorAll('.hint strong').length === n, left);
+  assert.equal(await page.locator('.hint .primary').count(), 0);
+});

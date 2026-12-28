@@ -21,7 +21,7 @@ import {
 } from './common';
 import { segment, refresh, eligible } from './analysis';
 import { getGenre, pickGenre } from './genres';
-import { checkSuggestion } from './suggestions';
+import { suggestionCheck } from './suggestions';
 import { addMember, getStyle } from './profiles';
 
 const origins = ['original', 'ai', 'translated', 'excerpt', 'external', 'unknown'] as const;
@@ -161,10 +161,12 @@ export class Documents {
     const items = data.items;
     ensure(Array.isArray(items) && items.length > 0 && items.length <= 2000, '请选择文章');
     return transaction(this.db, () => {
+      const suggested = suggestionCheck(this.db);
+      if (items.some((raw) => fields(raw).suggestion !== undefined)) suggested.prepare();
       const results = items.map((raw) => {
         const item = fields(raw);
         try {
-          return this.classifyOne(item);
+          return this.classifyOne(item, suggested);
         } catch (err) {
           if (!(err instanceof InputError)) throw err;
           return { id: string(item.id), ok: false as const, error: err.message };
@@ -173,7 +175,7 @@ export class Documents {
       return { results };
     });
   }
-  private classifyOne(item: Fields) {
+  private classifyOne(item: Fields, suggested: ReturnType<typeof suggestionCheck>) {
     const doc = getDoc(this.db, string(item.id));
     ensure(doc.area === 'library', '历史稿仅供查阅');
     const undo = item.undo === true;
@@ -184,12 +186,12 @@ export class Documents {
     // A repeated click finds its own result and changes nothing.
     if (target === doc.genre_id && (!target || basis === doc.genre_basis))
       return { id: doc.id, ok: true as const, changed: false, revision: doc.revision, previous };
-    if (item.suggestion !== undefined) checkSuggestion(this.db, doc, item.suggestion, target);
-    ensure(doc.revision === item.revision, `《${doc.title}》已在别处更新，未做修改`);
     if (target) {
       const genre = getGenre(this.db, target);
       ensure(undo || !genre.archived || target === doc.genre_id, `体裁「${genre.name}」已归档，请重新选择`);
     }
+    if (item.suggestion !== undefined) suggested.check(doc, item.suggestion, target);
+    ensure(doc.revision === item.revision, `《${doc.title}》已在别处更新，未做修改`);
     this.setGenre(doc.id, target, basis);
     this.db.prepare('UPDATE documents SET revision=revision+1 WHERE id=?').run(doc.id);
     this.event(doc.id, 'genre');
