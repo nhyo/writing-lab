@@ -12,7 +12,7 @@
     "test:library": "npm run build && node --test --test-concurrency=3 tests/*.test.cjs",
     "test:writing": "npm run build && node --test --test-concurrency=3 tests/local-review.test.cjs tests/matching.test.cjs tests/model-settings.test.cjs tests/revisions*.test.cjs tests/writing*.test.cjs",
     "start": "npm run build && node dist/main.js",
-    "test": "npm run build && node --test --test-concurrency=3 tests/*.test.js tests/*.test.cjs",
+    "test": "node scripts/test-all.cjs",
     "test:engine": "node --test tests/engine.test.js"
   },
   "devDependencies": {

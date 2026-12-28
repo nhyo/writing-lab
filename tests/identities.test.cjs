@@ -316,6 +316,8 @@ test('Chrome 创建、切换、刷新、独立标签页及手机布局', async (
     assert.doesNotMatch(await second.locator('body').innerText(), /乙的散文|既有文库/);
     await option(second, '默认用户');
     await see(second, '既有文库');
+    // 后台标签页的动画帧会被限速，先切到前台再操作。
+    await page.bringToFront();
     await page.locator('#identity').click();
     await shot('identity-desktop');
     for (const width of [820, 390, 320]) {
@@ -324,9 +326,11 @@ test('Chrome 创建、切换、刷新、独立标签页及手机布局', async (
     }
     await option(page, '默认用户');
     await see(page, '既有文库');
+    await clone.bringToFront();
     await clone.getByText('乙的散文').click();
     await clone.locator('dialog .prose').getByText('我记得那天下了很大的雪。').waitFor();
     assert.doesNotMatch(await page.locator('body').innerText(), /乙的散文/);
+    await page.bringToFront();
     await page.locator('#identity').click();
     await option(page, '第二位作者');
     await see(page, '乙的散文');
@@ -348,6 +352,7 @@ test('Chrome 创建、切换、刷新、独立标签页及手机布局', async (
     await see(clone, '选择本机身份');
     for (const p of [page, clone])
       assert.doesNotMatch(await p.locator('body').innerText(), /乙的散文|第二位作者/);
+    await second.bringToFront();
     await second.reload();
     await see(second, '既有文库');
     await second.locator('#identity').click();
