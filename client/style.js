@@ -3,8 +3,9 @@ const StyleLab = (() => {
   let id = '',
     genre = '',
     view,
+    habits,
     tab = '统计概览';
-  const tabs = ['统计概览', '规则与反例', '我的偏好', '来源与快照'];
+  const tabs = ['统计概览', '稳定特征', '规则与反例', '我的偏好', '来源与快照'];
   const statuses = { candidate: '待确认', confirmed: '已确认', disabled: '已停用' };
   const verdicts = { support: '支持', counter: '反例', unknown: '证据不足' };
   const b = (act, label, v = '', cls = '') => button('style-' + act, label, v, cls);
@@ -27,6 +28,10 @@ const StyleLab = (() => {
     if (!items.some((p) => p.id === id))
       id = (items.find((p) => p.samples.length) || items[0])?.id || '';
     view = id ? await read() : null;
+    await loadHabits();
+  }
+  async function loadHabits() {
+    habits = view?.samples.length && tab === '稳定特征' ? await read({ habits: '1' }) : null;
   }
   function draw() {
     const top = heading(
@@ -54,7 +59,7 @@ const StyleLab = (() => {
  <div class="style-tabs">${tabs.map((t) => b('tab', t, t, t === tab ? 'chosen' : '')).join('')}</div>
  ${view.omitted ? `<div class="note">当前组合未使用 ${view.omitted} 篇可用文章。 ${b('reset', '恢复全部可用文章', '', 'link')}</div>` : ''}
  ${!view.samples.length ? `<div class="note">「${esc(view.profile.name)}」还没有有效样本。${alternatives().length ? '可手选参考其他风格，或继续记录偏好。' : '可加入中文文章，或继续记录偏好。'} ${b('add', '加入文章', '', 'link')}</div>` : ''}
- ${[overview, rules, preferences, history][tabs.indexOf(tab)]()}`
+ ${[overview, steady, rules, preferences, history][tabs.indexOf(tab)]()}`
     );
   }
   function chart(data, group, other) {
@@ -83,6 +88,64 @@ const StyleLab = (() => {
      return `<div class="terms"><h3>${group}</h3><div class="row">${terms.map((m) => b('trace', m.name + '　' + fmt(m.value), other + ',' + m.key, 'compact')).join('') || '<small>暂无命中</small>'}</div></div>`;
    })
    .join('')}</section>`;
+  }
+  // What can be said about one trait, in the order the list shows it.
+  function standing(t) {
+    if (!t.known) return ['样本不足', 'warn', 4];
+    if (t.direction) return [t.direction === 'high' ? '多于模型初稿' : '少于模型初稿', 'good', 0];
+    if (t.mixed) return ['因体裁而异', 'warn', 2];
+    return t.steady ? ['稳定', 'good', 1] : ['起伏较大', '', 3];
+  }
+  const yes = (t) => t.values.filter((v) => v.value).length;
+  const amount = (t, value) => (t.flag ? (value ? '是' : '否') : `${fmt(value)} ${t.unit}`);
+  function steady() {
+    if (!habits) return '';
+    const { limits, articles, drafts } = habits;
+    const list = [...habits.traits].sort((a, b) => standing(a)[2] - standing(b)[2]);
+    const size =
+      articles < limits.stable
+        ? `现有 ${articles} 篇，至少 ${limits.stable} 篇才判断是否稳定，目前只列出数值。`
+        : articles < limits.firm
+          ? `现有 ${articles} 篇，结论属于初步观察，满 ${limits.firm} 篇后更可靠。`
+          : `依据 ${articles} 篇文章。`;
+    const compared =
+      drafts.count < limits.reference
+        ? `对比需要 ${limits.reference} 份模型初稿，现有 ${drafts.count} 份，因此暂不判断哪些写法与模型不同。`
+        : `已与 ${drafts.count} 份模型初稿对比${drafts.same ? '，体裁相同' : '。相同体裁的初稿不足，因此包含其他体裁'}。`;
+    return `<section class="card"><div class="spread"><h2>哪些写法是稳定的</h2>${b('habit-method', '判断方法', '', 'link')}</div>
+ <p>${size}${compared}</p>
+ ${list
+   .map((t) => {
+     const [label, tone] = standing(t);
+     const usual = t.usual === null || t.usual === undefined ? '' : `　模型初稿 ${t.flag ? fmt(t.usual * 100) + '% 为是' : fmt(t.usual)}`;
+     const value = !t.values.length ? '没有可判断的文章' : t.flag ? `${t.values.length} 篇中 ${yes(t)} 篇` : `${fmt(t.middle)} ${t.unit}`;
+     return `<div class="spread decision" data-habit="${t.key}"><div><strong>${t.name}</strong>　${value}<br><small>${t.flag || !t.values.length ? '' : `逐篇 ${fmt(Math.min(...t.values.map((v) => v.value)))} 至 ${fmt(Math.max(...t.values.map((v) => v.value)))}`}${usual}</small></div>
+ <div class="row">${tag(label, tone)}${t.values.length ? b('habit', '逐篇查看', t.key, 'compact') : ''}</div></div>`;
+   })
+   .join('')}</section>`;
+  }
+  async function habit(key) {
+    const data = await read({ habits: '1', focus: key });
+    if (data.token !== view.token) throw Error('档案已变化，请刷新');
+    const t = data.traits.find((x) => x.key === key);
+    panel(
+      t.name,
+      `<p>${tag(...standing(t).slice(0, 2))}　${t.flag ? `${t.values.length} 篇中 ${yes(t)} 篇` : `中位数 ${fmt(t.middle)} ${t.unit}`}</p>
+ ${t.values
+   .map(
+     (s, i) => `<details ${!i ? 'open' : ''}><summary>${esc(s.title)} · ${esc(s.genre || '未指定体裁')} · ${amount(t, s.value)}</summary>
+ ${s.lines.length > 20 ? `<p>共 ${s.lines.length} 句，列出前 20 句。</p>` : ''}${
+   s.lines
+     .slice(0, 20)
+     .map(
+       (l) =>
+         `<div class="piece"><small>第 ${l.para + 1} 段 · 长度 ${l.length}</small><p>${esc(l.text)}</p>${button('source', '定位原句', [s.id, s.version, l.segment].join(','), 'link')}</div>`,
+     )
+     .join('') || '<p>本篇没有这样的句子。</p>'
+ }</details>`,
+   )
+   .join('')}`,
+    );
   }
   const summary = (r) =>
     `${r.counts.support} 支持 · ${r.counts.counter} 反例 · ${r.counts.unknown} 证据不足`;
@@ -292,6 +355,7 @@ const StyleLab = (() => {
     switch (act) {
       case 'tab':
         tab = v;
+        await loadHabits();
         render();
         break;
       case 'scene':
@@ -345,6 +409,17 @@ const StyleLab = (() => {
         return panel(
           '计算方法',
           `<p>汉字逐字计，拉丁字母和数字连续串沿用原引擎分词。每个有效行是一段，只计算获准的原句。短句最多 15 个单位。</p><p>每篇先计算比例或频率，再按篇取平均。句长标准差采用总体公式。标点逐个计数，语气词等只做字面匹配。</p><p>重复表达在连续汉字中取 4–8 字片段，保留至少两篇都出现的片段，优先展示覆盖篇数多的前 12 项。</p>`,
+        );
+      case 'habit':
+        return habit(v);
+      case 'habit-method':
+        return panel(
+          '判断方法',
+          `<p><strong>数值。</strong>每篇文章先单独计算，再取中位数，长文章不会多占分量。引号里的内容不计入用词。</p>
+ <p><strong>稳定。</strong>各篇数值接近即为稳定。5 到 9 篇时不允许例外，10 篇起允许约一成文章例外。</p>
+ <p><strong>因体裁而异。</strong>有两种以上体裁各达 3 篇，而且结果相差明显，就不当作整个风格的习惯。</p>
+ <p><strong>多于或少于模型初稿。</strong>对比对象是你以前生成、没有使用任何规则或范例的完整初稿，每份草稿只取最近一份，不会为此调用模型。文章须几乎全部偏向同一边，差距明显，通过秩检验和多项比较校正，并且去掉任何一篇后仍然成立。</p>
+ <p>这里只描述写法，不会自动变成写作规则。</p>`,
         );
       case 'cross':
         return panel(
@@ -448,7 +523,7 @@ const StyleLab = (() => {
           async (x) => panel('本次预览', choices((await read(x)).choices) + '<p>未写入长期偏好。</p>'),
         );
       case 'snapshot':
-        tab = tabs[3];
+        tab = '来源与快照';
         return save({ action: 'snapshot' });
       case 'compare':
       case 'without':

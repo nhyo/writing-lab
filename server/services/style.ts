@@ -6,6 +6,8 @@ import { getGenre } from './genres';
 import { createStyle, getStyle, memberStates } from './profiles';
 import { samplesFor } from './samples';
 import { describe, type Sample } from './statistics';
+import { baseline, enough } from './baseline';
+import { nearest, references } from './references';
 import { previous, restore, saveSnapshot, snapshots } from './snapshots';
 
 function included(db: DatabaseSync, id: string, all: Sample[]) {
@@ -43,6 +45,35 @@ export function context(db: DatabaseSync, id: string, genre: string | null = nul
     ]),
   );
   return { p, all, current, view, snaps, token };
+}
+
+// How steady each trait is, article by article, and whether it differs from what the model writes alone.
+function habits(db: DatabaseSync, current: Sample[], focus: string) {
+  const { list: drafts, same } = nearest(references(db), current, enough.reference);
+  const rows = baseline(current, drafts);
+  return {
+    limits: enough,
+    articles: current.length,
+    drafts: { count: drafts.length, same, titles: drafts.map(({ id, title }) => ({ id, title })) },
+    traits: rows.map(({ feature, values, q, ...r }) => ({
+      ...r,
+      key: feature.key,
+      name: feature.name,
+      unit: feature.unit,
+      flag: !!feature.flag,
+      values: values.map(({ sample, value }) => ({
+        id: sample.id,
+        version: sample.version,
+        title: sample.title,
+        genre: sample.genreName,
+        value,
+        lines:
+          feature.key === focus
+            ? feature.hits(sample).map(({ segment, para, length, text }) => ({ segment, para, length, text }))
+            : undefined,
+      })),
+    })),
+  };
 }
 
 export function styleView(db: DatabaseSync, data: Fields) {
@@ -92,6 +123,7 @@ export function styleView(db: DatabaseSync, data: Fields) {
       borrowed = included(db, other, samplesFor(db, other));
     return { source, samples: list(borrowed), ...describe(borrowed, focus) };
   }
+  if (data.habits) return { ...habits(db, current, focus), token };
   if (data.topic)
     return {
       choices: decisions(db, p, current, genre, { topic: required(data.topic), advice: required(data.advice) })

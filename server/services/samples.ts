@@ -10,6 +10,8 @@ const analysed = `FROM documents d JOIN document_versions v ON v.id=d.current_id
  JOIN style_observations o ON o.job_id=j.id JOIN analysis_inputs i ON i.job_id=j.id`;
 type Item = { id: string; job: string; metrics: string; observations: string };
 
+const closes = (body: string, input: { end: number }[]) => !!input.length && !body.slice(input.at(-1)!.end).trim();
+
 export function samplesInGenre(db: DatabaseSync, genre: string) {
   return load(
     db,
@@ -46,6 +48,7 @@ export function samplesFor(db: DatabaseSync, profile: string, rebuild = false): 
           genreName: doc.genre,
           job,
           metrics: result.metrics,
+          closes: closes(version.body, input),
           obs: result.observations.map((o, i) => ({
             ...o,
             text: version.body.slice(input[i].start, input[i].end),
@@ -91,6 +94,7 @@ function load(db: DatabaseSync, items: Item[]): Sample[] {
       genreName: doc.genre,
       job,
       metrics: result.metrics,
+      closes: closes(version.body, input),
       obs,
     };
   });

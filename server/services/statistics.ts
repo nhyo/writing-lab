@@ -61,6 +61,8 @@ export type Sample = {
   genre: string | null;
   genreName: string;
   metrics: number[];
+  // Whether the last sentence of the article itself is among `obs`.
+  closes: boolean;
   obs: (Observation & { text: string })[];
 };
 

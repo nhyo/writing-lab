@@ -1,0 +1,56 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const { chromium } = require('playwright-core');
+const { buildApp } = require('../dist/app');
+const { openStore } = require('../dist/db/connection');
+const { Documents } = require('../dist/services/documents');
+const { join } = require('./fixtures/styles.cjs');
+
+test('H04 稳定特征页 · 逐篇数值、原句、停用后重算和窄屏', async (t) => {
+  const dir = fs.mkdtempSync(path.resolve('private/baseline-ui-'));
+  const docs = new Documents(openStore(dir));
+  const ids = [1, 2, 3, 4, 5].map((n) => docs.import({ title: '合成文章' + n, genre: '随笔', body: `为什么第${n}次还要核对？我们把记录重新看了一遍，又补上了缺少的部分。` }).id);
+  join(docs.db, '边做边写', ...ids);
+  docs.db.close();
+  const app = buildApp(dir);
+  const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
+  t.after(async () => {
+    await browser.close();
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.on('dialog', (d) => d.accept());
+  const click = (name) => page.getByRole('button', { name, exact: true }).first().click();
+  const shot = async (file) => {
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), page.viewportSize().width);
+    if (process.env.LAB_SCREENSHOTS) await page.screenshot({ path: path.join('private', file + '.png') });
+  };
+  await page.goto(await app.listen({ port: 0, host: '127.0.0.1' }));
+  await click('写作风格');
+  await click('稳定特征');
+  const row = page.locator('[data-habit=openQuestion]');
+  await row.getByText('稳定', { exact: true }).waitFor();
+  assert.match(await row.innerText(), /5 篇中 5 篇/);
+  await page.getByText('现有 0 份').waitFor();
+  await shot('baseline-desktop');
+  await row.getByRole('button', { name: '逐篇查看' }).click();
+  await page.getByText('为什么第1次还要核对？', { exact: true }).waitFor();
+  await shot('baseline-detail');
+  await click('定位原句');
+  await page.locator('.piece.focus').waitFor();
+  await click('关闭');
+  await click('来源与快照');
+  await click('移出风格');
+  await click('稳定特征');
+  await row.getByText('样本不足').waitFor();
+  assert.match(await row.innerText(), /4 篇中 4 篇/);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot('baseline-narrow');
+  assert.deepEqual(errors, []);
+});
