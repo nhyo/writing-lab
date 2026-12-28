@@ -87,12 +87,29 @@ const Writer = (() => {
  ${tab === 'sources' ? sources() : tab === 'history' ? runs() : tab === 'blind' ? Blind.setup(history, pairs) : compare()}`
     );
   }
+  function sampleGenres() {
+    return state.profiles
+      .filter((p) => p.language === 'zh-CN' && p.samples.length)
+      .map(({ genre, samples }) => ({
+        genre,
+        count: samples.length + ' 篇 · ' + samples.reduce((n, s) => n + s.sentence_count, 0) + ' 句',
+      }));
+  }
+  function noRuleSources() {
+    const others = sampleGenres().filter((p) => p.genre !== task.card.genre);
+    return `<section class="card"><h3>「${esc(task.card.genre)}」暂无可提取的原句</h3>
+ <p>提取规则只使用与任务体裁相同的中文风格样本。要保留当前体裁，请在「我的文章」检查文章的体裁、启用状态和风格用途。</p>
+ ${others.length ? `<p>也可以选择有样本的体裁，核对后保存任务。文章分类不会改变。</p>
+ <div class="row">${others.map(({ genre, count }) => b('genre', genre + ' · ' + count, genre, 'compact')).join('')}</div>` : '<p>当前身份还没有可用的中文风格样本。可添加中文原稿，或到「写作风格」检查是否已排除样本。</p>'}
+ </section>`;
+  }
   function editor(c = {}) {
     panel(
       c.topic ? '编辑写作任务' : '新建写作任务',
       `<form class="writing-form" id="task-form">${input('topic', '主题', c.topic)}
- <div class="grid">${input('genre', '体裁', c.genre || '技术随笔')}${input('audience', '读者', c.audience)}${input('purpose', '用途', c.purpose)}
+ <div class="grid"><label>体裁<input name="genre" list="writing-genres" value="${esc(c.genre || '技术随笔')}"></label>${input('audience', '读者', c.audience)}${input('purpose', '用途', c.purpose)}
  <label>目标字数<input type="number" name="length" value="${c.length || 1000}" required min="50" max="4000"></label></div>
+ <datalist id="writing-genres">${sampleGenres().map(({ genre, count }) => `<option value="${esc(genre)}">${esc(count)}</option>`).join('')}</datalist>
  ${area('outline', '提纲 · 每段一行，可直接调整顺序', c.outline)}${area('facts', '本次必要事实 · 含角色和数字', c.facts, 2)}${area('constraints', '写作要求与禁用内容', c.constraints, 2)}
  ${input('references', '引用要求', c.references)}
  ${select('assistance', '允许的模型协助', assist, c.assistance || 'offline')}
@@ -111,7 +128,7 @@ const Writer = (() => {
           ...(c.topic ? { id: task.id, revision: task.revision } : {}),
         });
         modal.close();
-        purpose = 'draft';
+        if (!c.topic || tab !== 'sources') purpose = 'draft';
         tab = 'sources';
         await refresh();
       });
@@ -120,8 +137,10 @@ const Writer = (() => {
   function sources() {
     const allowed = ['both', purpose === 'draft' ? 'draft' : 'extract'].includes(task.card.assistance);
     const groups = purpose === 'draft' ? ['advice', 'fact', 'example'] : ['sentence'];
-    return `<div class="spread section-head"><div class="row">${['draft', 'rules', 'facts'].map((k) => b('mode', modes[k], k, k === purpose ? 'primary' : '')).join('')}</div>
- ${tag(data.provider.name + ' · ' + data.provider.model + (data.provider.configured ? ' · 已配置' : ' · 未配置'), data.provider.configured ? 'good' : 'warn')}</div>
+    const header = `<div class="spread section-head"><div class="row">${['draft', 'rules', 'facts'].map((k) => b('mode', modes[k], k, k === purpose ? 'primary' : '')).join('')}</div>
+ ${tag(data.provider.name + ' · ' + data.provider.model + (data.provider.configured ? ' · 已配置' : ' · 未配置'), data.provider.configured ? 'good' : 'warn')}</div>`;
+    if (purpose === 'rules' && !options.sources.length) return header + noRuleSources();
+    return `${header}
  <p>${purpose === 'draft' ? '默认推荐当前体裁的写法、相关事实和少量范例。移除勾选即可排除，范例只供写法参考。' : '手选允许提取的完整原句。提取只发送以下选中原句，不发送任务要求。返回的候选需另行确认。'}</p>
  ${options.warnings.map((w) => `<div class="note">${esc(w)}</div>`).join('')}
  ${groups
@@ -333,6 +352,8 @@ const Writer = (() => {
         return editor();
       case 'edit':
         return editor(task.card);
+      case 'genre':
+        return editor({ ...task.card, genre: v });
       case 'import':
         return manual();
       case 'anchors':

@@ -9,6 +9,53 @@ const { Documents } = require('../dist/services/documents');
 const { Materials } = require('../dist/services/materials');
 const { styleView, styleChange } = require('../dist/services/style');
 
+test('提取规则 · 无同体裁样本时先选体裁，保存后原地显示该体裁原句', async (t) => {
+  const dir = fs.mkdtempSync(path.resolve('private/genre-ui-'));
+  const docs = new Documents(openStore(dir));
+  docs.import({ title: '笔记', genre: '待分类', body: '我先看了记录。再核对时间。' });
+  docs.import({ title: '实验', genre: '课程报告', body: '这次实验只测速度。' });
+  docs.import({ title: '译稿', genre: '翻译练习', origin: 'translated', body: '不参与风格。' });
+  docs.db.close();
+  const app = buildApp(dir);
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  );
+  t.after(async () => {
+    await browser.close();
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
+  page.setDefaultTimeout(5000);
+  const click = (name) => page.getByRole('button', { name, exact: true }).click();
+  const genre = page.locator('#task-form input[name=genre]');
+  await page.goto(await app.listen({ port: 0, host: '127.0.0.1' }));
+  await click('写作台');
+  await click('＋ 新建任务');
+  await page.locator('#task-form input[name=topic]').fill('记录与核对');
+  assert.equal(await genre.inputValue(), '技术随笔');
+  assert.equal(await page.locator('#writing-genres option').count(), 2);
+  await click('保存任务');
+  await click('提取规则');
+  const empty = page.getByText('「技术随笔」暂无可提取的原句');
+  await empty.waitFor();
+  assert.equal(await page.locator('[data-act=write-genre]').count(), 2);
+  assert.equal(await page.locator('[data-act=write-preview]').count(), 0);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 375);
+  await click('课程报告 · 1 篇 · 1 句');
+  assert.equal(await genre.inputValue(), '课程报告');
+  await click('关闭');
+  await empty.waitFor();
+  await click('待分类 · 1 篇 · 2 句');
+  assert.equal(await genre.inputValue(), '待分类');
+  await click('保存任务');
+  await page.getByText('原句 · 2').waitFor();
+  assert.equal(await page.locator('[name=writing-source]:checked').count(), 0);
+  assert.equal(await page.getByText('这次实验只测速度。').count(), 0);
+  await page.getByText('我先看了记录。').waitFor();
+  await page.getByText('仅本机，不调用模型').waitFor();
+});
+
 test('Chrome 本机自检与撤回、模型授权、两稿对照和窄屏', async (t) => {
   const dir = fs.mkdtempSync(path.resolve('private/writing-ui-'));
   const docs = new Documents(openStore(dir));
