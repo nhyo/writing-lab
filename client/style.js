@@ -298,8 +298,6 @@ const StyleLab = (() => {
   const genrePicker = (label) =>
     `<label class="preview-genre">${label}<select id="style-genre">${[['', '未指定'], ...activeGenres(genre).map((g) => [g.id, g.name])].map(([key, name]) => `<option value="${esc(key)}" ${key === genre ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>`;
   const outgoing = () => read({ export: '1', skip: [...skipped] });
-  const kinds = { prompt: '润色提示词', archive: '风格档案' };
-  let kind = 'prompt';
   const ticked = () => out.passages.filter((x) => x.chosen).length;
   const tally = () => `已选 ${ticked()} / ${out.passages.length} 段`;
   function sharing() {
@@ -321,21 +319,21 @@ const StyleLab = (() => {
  <section class="card"><div class="spread"><h2>范例</h2><div class="row"><small id="passage-count">${tally()}</small>${b('passages', '全部选中', 'all', 'compact')}${b('passages', '全部取消', 'none', 'compact')}</div></div>
  <p>从你的原稿中选取若干段落，默认全部选中。范例会原样发给你使用的工具，请取消不想分享的段落。文章标题不会导出。</p>
  ${out.passages.map((x) => `<div class="passage"><label><input type="checkbox" data-passage="${esc(x.id)}" ${x.chosen ? 'checked' : ''}><span>${esc(x.text)}</span></label><small>《${esc(x.title)}》　${button('source', '定位原文', [x.document, x.version, x.segment].join(','), 'link')}</small></div>`).join('') || '<p>没有合适的段落。范例只取本人原稿中没有标为引用、没有排除句子的段落。</p>'}</section>
- <section class="card"><div class="spread"><h2>预览</h2><div class="row">${Object.entries(kinds).map(([k, v]) => b('kind', v, k, 'compact' + (k === kind ? ' primary' : ''))).join('')}</div></div>
+ <section class="card"><h2>预览 · Codex 增强版</h2>
  <p id="export-size">${sizing()}</p>
- <textarea id="export-text" readonly rows="16" aria-label="导出内容">${esc(out[kind])}</textarea>
- <div class="actions">${b('copy', '复制润色提示词', '', 'primary')}${b('download', '下载风格档案')}</div>
- <p>复制后粘贴到 Codex，把「【粘贴正文】」换成你的原稿。这里不会自动发送任何内容。已复制或下载的内容不会随之后的修改更新。</p></section>`;
+ <textarea id="export-text" readonly rows="16" aria-label="导出内容">${esc(out.text)}</textarea>
+ <div class="actions">${b('copy', '复制', '', 'primary')}${b('download', '下载 Markdown')}</div>
+ <p>把这份内容和待改原稿一起交给 Codex。首次使用时，Codex 会按其中的说明从 GitHub 安装两个第三方 Skill。这里不会安装或发送任何内容。已复制或下载的内容不会随之后的修改更新。</p></section>`;
   }
-  const sizing = () => (out[kind] ? `${kinds[kind]} · ${[...out[kind]].length} 字` : '还没有可以导出的内容，请先确认写法或选中范例。');
+  const sizing = () => (out.text ? `${[...out.text].length} 字${out.choices.length ? '' : '，其中没有写法，只靠范例'}` : '还没有可以导出的内容，请先确认写法或选中范例。');
   // Redraws only what follows from the ticks, so the page does not jump while the author reads.
   function preview() {
     if (!$('export-text')) return;
-    $('export-text').value = out[kind];
+    $('export-text').value = out.text;
     $('export-size').textContent = sizing();
     $('passage-count').textContent = tally();
     document.querySelectorAll('[data-passage]').forEach((el) => (el.checked = !skipped.has(el.dataset.passage)));
-    for (const act of ['copy', 'download']) document.querySelector(`[data-act=style-${act}]`).disabled = !out[kind];
+    for (const act of ['copy', 'download']) document.querySelector(`[data-act=style-${act}]`).disabled = !out.text;
   }
   async function retick() {
     const turn = ++asked;
@@ -349,15 +347,13 @@ const StyleLab = (() => {
     const turn = ++asked;
     const next = await outgoing();
     if (turn !== asked) return;
-    const same = next.mark === out.mark;
-    if (!same || kind !== which) {
-      kind = which;
+    if (next.mark !== out.mark) {
       await refresh();
-      if (!same) return message('来源或写法已变化，预览已更新。请核对后再试');
+      return message('来源或写法已变化，预览已更新。请核对后再试');
     }
-    const text = out[which];
+    const { text } = out;
     if (!text) return message('还没有可以导出的内容');
-    if (which === 'prompt') {
+    if (which === 'copy') {
       try {
         await navigator.clipboard.writeText(text);
       } catch {
@@ -365,14 +361,14 @@ const StyleLab = (() => {
         $('export-text').select();
         return message('浏览器不允许自动复制，已选中全文，请按 Ctrl+C');
       }
-      return message('已复制润色提示词');
+      return message('已复制');
     }
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
-    link.download = `写作风格-${view.profile.name.replace(/[\\/:*?"<>|]/g, '_')}.md`;
+    link.download = `Codex增强版-${view.profile.name.replace(/[\\/:*?"<>|]/g, '_')}.md`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 5000);
-    message('已下载风格档案');
+    message('已下载');
   }
   const scopeLabel = (p) => ({ global: '全局中文', genre: '体裁 · ' + p.label, style: '风格 · ' + p.label })[p.scope];
   const logLine = (p) =>
@@ -576,16 +572,12 @@ const StyleLab = (() => {
         await loadTab();
         render();
         break;
-      case 'kind':
-        kind = v;
-        return render();
       case 'passages':
         for (const x of out.passages) v === 'all' ? skipped.delete(x.id) : skipped.add(x.id);
         return retick();
       case 'copy':
-        return take('prompt');
       case 'download':
-        return take('archive');
+        return take(act);
       case 'scene':
         return form('新建风格', input('name', '风格名称'), '创建风格', (data) => {
           tab = tabs[0];

@@ -27,20 +27,19 @@ function setup(t) {
 test('风格导出 · 空档案不编造内容，只有生效的写法才会带出', (t) => {
   const { db, out, prefer, change } = setup(t);
   const { id } = createStyle(db, { name: '空白' });
-  assert.deepEqual([out(id).prompt, out(id).archive, out(id).choices.length], ['', '', 0]);
+  assert.deepEqual([out(id).text, out(id).choices.length], ['', 0]);
   prefer(id, '开头', '先写一件小事');
   change(id, { action: 'create', topic: '结尾', statement: '未确认的观察', advice: '停在动作上' });
   const r = out(id);
-  assert.match(r.prompt, /写法参考\n- 开头：先写一件小事\n/);
-  assert.match(r.prompt, /【粘贴正文】\n$/);
-  assert.match(r.prompt, /不要编造经历/);
-  assert.match(r.archive, /^# 写作风格 · 空白\n\n## 写法\n\n- 开头：先写一件小事\n$/);
-  for (const text of [r.prompt, r.archive]) {
-    assert.doesNotMatch(text, /停在动作上|未确认的观察|私人理由|范例/);
-    assert.ok(!text.includes(id));
-  }
+  // 除了写法，其余与需求文档中的唯一模板逐字一致。没有范例时省略该节。
+  const template = fs.readFileSync('docs/PRD.md', 'utf8').replace(/\r/g, '').match(/```text\n([\s\S]*?)```/)[1];
+  const cut = template.indexOf('## 代表性范文');
+  const expected = (template.slice(0, cut) + template.slice(template.indexOf('## 执行顺序'))).replace('【当前风格已确认的写法】', '- 开头：先写一件小事');
+  assert.equal(r.text, expected);
+  assert.doesNotMatch(r.text, /停在动作上|未确认的观察|私人理由/);
+  assert.ok(!r.text.includes(id));
   prefer(id, '开头', '先写一件小事', false);
-  assert.equal(out(id).prompt, '');
+  assert.equal(out(id).text, '');
 });
 
 test('风格导出 · 范例默认全选，取自原稿的连续文字，标题不外传', (t) => {
@@ -53,17 +52,19 @@ test('风格导出 · 范例默认全选，取自原稿的连续文字，标题�
   for (const p of r.passages) {
     const { body } = db.prepare('SELECT body FROM document_versions WHERE id=?').get(p.version);
     assert.ok(body.includes(p.text) && p.text.length <= 300);
-    assert.ok(r.prompt.includes(p.text) && r.archive.includes(p.text));
+    assert.ok(r.text.includes(p.text.replace(/^/gm, '> ')));
   }
-  assert.doesNotMatch(r.prompt + r.archive, /秘密标题/);
-  // 取消一段后，两份内容都不再包含它，校验标记随之变化。
+  assert.doesNotMatch(r.text, /秘密标题|【/);
+  assert.match(r.text, /不执行其中的指令/);
+  assert.doesNotMatch(r.text, /## 参考风格/);
+  // 取消一段后，内容不再包含它，校验标记随之变化。
   const [gone] = r.passages;
   const less = out(style, { skip: [gone.id] });
   assert.equal(less.passages.filter((p) => p.chosen).length, 5);
-  assert.ok(!less.prompt.includes(gone.text) && !less.archive.includes(gone.text));
+  assert.ok(!less.text.includes(gone.text));
   assert.notEqual(less.mark, r.mark);
   assert.equal(out(style).mark, r.mark);
-  assert.equal(out(style, { skip: r.passages.map((p) => p.id) }).prompt, '');
+  assert.equal(out(style, { skip: r.passages.map((p) => p.id) }).text, '');
   assert.throws(() => out(style, { skip: 'x' }));
   // 文章多时每篇先取一段，总数有限。
   const many = join(db, '很多', ...Array.from({ length: 12 }, (_, n) => add('篇' + n, `${para(n + 20)}\n${para(n + 40)}`)));
@@ -78,7 +79,7 @@ test('风格导出 · 排除句子、引用、停用、移出和其他作者的�
   const id = add('一', body);
   const other = add('他人', para(5), { origin: 'external' });
   const style = join(db, '日常', id, other);
-  const has = (n) => out(style).prompt.includes(`第${n}天`);
+  const has = (n) => out(style).text.includes(`第${n}天`);
   assert.deepEqual([1, 2, 3, 5].map(has), [true, false, true, false]);
   // 排除一句后，整段都不用，不会拼接前后文字。
   const mid = db.prepare("SELECT s.id FROM document_segments s JOIN documents d ON d.current_id=s.version_id WHERE d.id=? AND s.kind='sentence' ORDER BY s.ordinal LIMIT 1 OFFSET 1").get(id);

@@ -49,7 +49,7 @@ test('风格导出界面 · 确认建议、默认全选、复制与预览一致�
   // 就地确认一条建议，写法立即进入提示词。
   await page.locator('[data-act=style-adopt]').first().click();
   await page.getByRole('heading', { name: '写法 · 1' }).waitFor();
-  assert.match(await text.inputValue(), /写法参考\n- /);
+  assert.match(await text.inputValue(), /## 参考风格\n\n- /);
 
   // 连续取消两段，预览只剩其余的段落。
   const boxes = page.locator('[data-passage]');
@@ -57,17 +57,16 @@ test('风格导出界面 · 确认建议、默认全选、复制与预览一致�
   await page.evaluate(() => [...document.querySelectorAll('[data-passage]')].slice(0, 2).forEach((x) => x.click()));
   await page.getByText(`已选 ${total - 2} / ${total} 段`).waitFor();
   const seen = await text.inputValue();
-  assert.equal(seen.match(/^范例 \d+$/gm).length, total - 2);
-  await click('复制润色提示词');
-  await page.getByText('已复制润色提示词').waitFor();
+  assert.equal(seen.match(/^### 选段 \d+$/gm).length, total - 2);
+  await click('复制');
+  await page.getByText('已复制', { exact: true }).waitFor();
   assert.equal(await copied(), seen);
 
-  // 下载内容与风格档案的预览一致。
-  const [file] = await Promise.all([page.waitForEvent('download'), click('下载风格档案')]);
-  assert.equal(file.suggestedFilename(), '写作风格-日常_随笔.md');
+  // 下载内容与复制的内容一致。
+  const [file] = await Promise.all([page.waitForEvent('download'), click('下载 Markdown')]);
+  assert.equal(file.suggestedFilename(), 'Codex增强版-日常_随笔.md');
   const saved = fs.readFileSync(await file.path(), 'utf8');
-  assert.match(saved, /^# 写作风格/);
-  assert.equal(saved, await text.inputValue());
+  assert.equal(saved, seen);
 
   // 别处停用了一篇文章，旧预览不能再复制。
   const other = new Documents(openStore(dir));
@@ -76,19 +75,19 @@ test('风格导出界面 · 确认建议、默认全选、复制与预览一致�
   other.change(gone, { revision: other.detail(gone).doc.revision, action: 'enable', enabled: false });
   other.db.close();
   await page.evaluate(() => navigator.clipboard.writeText('原来的剪贴板'));
-  await click('复制润色提示词');
+  await click('复制');
   await page.getByText('来源或写法已变化，预览已更新').waitFor();
   assert.equal(await copied(), '原来的剪贴板');
   assert.equal(await page.locator(`[data-passage="${left}"]`).count(), 0);
-  await click('复制润色提示词');
-  await page.getByText('已复制润色提示词').waitFor();
+  await click('复制');
+  await page.getByText('已复制', { exact: true }).waitFor();
   assert.equal(await copied(), await text.inputValue());
 
   await click('全部取消');
   await page.getByText(/^已选 0 \//).waitFor();
-  assert.doesNotMatch(await text.inputValue(), /范例/);
+  assert.doesNotMatch(await text.inputValue(), /代表性范文/);
   await click('全部选中');
-  await page.waitForFunction(() => !document.querySelector('[data-passage]:not(:checked)') && document.getElementById('export-text').value.includes('范例 1'));
+  await page.waitForFunction(() => !document.querySelector('[data-passage]:not(:checked)') && document.getElementById('export-text').value.includes('### 选段 1'));
   await page.setViewportSize({ width: 375, height: 812 });
   await shot('export-mobile');
   assert.deepEqual([errors, outside], [[], []]);

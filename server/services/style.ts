@@ -141,7 +141,7 @@ export function styleView(db: DatabaseSync, data: Fields) {
   if (data.export) {
     const skip = data.skip ?? [];
     ensure(Array.isArray(skip) && skip.length <= 1000 && skip.every((x) => typeof x === 'string'));
-    return { ...styleExport(db, p.name, current, view.choices, genre, skip as string[]), token };
+    return { ...styleExport(db, current, view.choices, genre, skip as string[]), token };
   }
   if (data.usage) return { list: usage(db, view.rules, comparable(db, current)), token };
   if (data.topic)
