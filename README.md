@@ -64,3 +64,7 @@ npm test
 ```
 
 完整回归应检查 skipped 数量为零。若发布静态演示，仅发布 `web/` 目录，避免打包个人实验材料。项目级 npm 缓存在 private/cache/npm/，不会改变全局配置。
+
+## 许可证
+
+本项目采用 [MIT 许可证](LICENSE)。改写自其他项目的代码见[第三方代码](THIRD-PARTY.md)。
