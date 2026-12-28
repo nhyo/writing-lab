@@ -8,6 +8,7 @@ const StyleLab = (() => {
     used,
     out,
     study,
+    only = '',
     reply = '',
     checked,
     asked = 0,
@@ -73,6 +74,7 @@ const StyleLab = (() => {
     habits = view?.samples.length && tab === '稳定特征' ? await read({ habits: '1' }) : null;
     [found, used] = view && tab === '规则与反例' ? await Promise.all([read({ suggest: '1' }), read({ usage: '1' })]) : [];
     study = view && tab === '提炼风格' ? await studying() : null;
+    if (study) only = study.only;
     if (view && tab === '导出风格') [found, out] = await Promise.all([read({ suggest: '1' }), outgoing()]);
   }
   function draw() {
@@ -382,12 +384,13 @@ const StyleLab = (() => {
   }
 
   // The articles go out by hand, the findings come back by hand.
-  const studying = () => read({ distill: '1', skip: [...left] });
+  const studying = () => read({ distill: '1', skip: [...left], only });
   const studySize = () => `已选 ${study.articles.filter((x) => x.chosen).length} / ${study.articles.length} 篇 · 文档共 ${[...study.text].length} 字`;
   function distilling() {
     if (!study) return '';
     return `<section class="card"><div class="spread"><h2>1 · 把文章交给 Codex</h2><div class="row"><small id="study-size">${studySize()}</small>${b('articles', '全部选中', 'all', 'compact')}${b('articles', '全部取消', 'none', 'compact')}</div></div>
  <p>文档包含提炼要求和所选文章的全文，交给 Codex 就等于把这些文章发给它。文章标题不会带出，已排除的句子显示为“［略］”。</p>
+ ${study.total ? `<label class="preview-genre">按体裁筛选<select id="study-genre"><option value="">全部体裁 · ${study.total} 篇</option>${study.genres.map((g) => `<option value="${esc(g.id)}" ${g.id === only ? 'selected' : ''}>${esc(g.name)} · ${g.count} 篇</option>`).join('')}</select></label>` : ''}
  <div class="checks">${study.articles.map((x) => `<label class="row"><input type="checkbox" data-study="${esc(x.id)}" ${x.chosen ? 'checked' : ''}><span>${esc(x.title)}</span><small>${esc(x.genre || '未指定体裁')} · ${x.chars} 字${x.omitted ? ` · 略去 ${x.omitted} 句` : ''}</small></label>`).join('') || '<p>这个风格里还没有可用的本人原稿。</p>'}</div>
  ${study.skipped ? `<p>另有 ${study.skipped} 篇不是本人原稿，没有列出。</p>` : ''}
  <div class="actions">${b('study-copy', '复制文档', '', 'primary')}${b('study-download', '下载 Markdown')}</div>
@@ -417,6 +420,7 @@ const StyleLab = (() => {
     const next = await studying();
     if (turn !== asked || !$('study-text')) return;
     study = next;
+    only = study.only;
     $('study-text').value = study.text;
     $('study-size').textContent = studySize();
     document.querySelectorAll('[data-study]').forEach((el) => (el.checked = !left.has(el.dataset.study)));
@@ -887,6 +891,20 @@ const StyleLab = (() => {
     if (pick) {
       e.target.checked ? picked.add(Number(pick)) : picked.delete(Number(pick));
       $('pick-count').textContent = picks();
+    }
+    if (e.target.id === 'study-genre') {
+      const before = only;
+      only = e.target.value;
+      run(async () => {
+        try {
+          await loadTab();
+        } catch (err) {
+          only = before;
+          throw err;
+        } finally {
+          render();
+        }
+      });
     }
     if (e.target.id === 'study-file' && e.target.files[0]) {
       const field = e.target;

@@ -52,6 +52,22 @@ test('提炼文档 · 含全文与返回格式，不带标题、已排除的句�
   assert.equal(view({ distill: '1', skip: ids }).text, '');
 });
 
+test('提炼文档 · 按体裁筛选只带该体裁，体裁不存在时回到全部', (t) => {
+  const { docs, db, ids, view } = setup(t);
+  join(db, '日常', docs.import({ title: '记', genre: '日记', body: '今天只写了一行字，然后就睡了。' }).id);
+  const all = view({ distill: '1' });
+  assert.deepEqual(all.genres.map((g) => [g.name, g.count]), [['随笔', 3], ['日记', 1]]);
+  assert.deepEqual([all.only, all.total, all.articles.length], ['', 4, 4]);
+  const diary = all.genres[1].id;
+  const one = view({ distill: '1', only: diary });
+  assert.deepEqual([one.only, one.total, one.articles.length, one.genres.length], [diary, 4, 1, 2]);
+  assert.ok(one.text.includes('只写了一行字') && !one.text.includes('第1天'));
+  assert.notEqual(one.mark, all.mark);
+  const essays = view({ distill: '1', only: all.genres[0].id, skip: [ids[0]] });
+  assert.ok(!essays.text.includes('第1天') && essays.text.includes('第2天') && !essays.text.includes('只写了一行字'));
+  assert.equal(view({ distill: '1', only: 'gone' }).articles.length, 4);
+});
+
 test('导入核对 · 原句逐字存在才算依据，逐条说明问题，互不影响', (t) => {
   const { check, db } = setup(t);
   const list = check([

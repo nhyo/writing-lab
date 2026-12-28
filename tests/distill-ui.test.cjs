@@ -12,6 +12,7 @@ test('提炼风格界面 · 复制全文、核对返回结果、导入确认后�
   const dir = fs.mkdtempSync(path.resolve('private/distill-ui-'));
   const docs = new Documents(openStore(dir));
   const ids = [1, 2, 3].map((n) => docs.import({ title: '合成文章' + n, genre: '随笔', body: `第${n}天早上我去看河，水比昨天高了一点。\n我站了一会儿，想起第${n}次忘了带伞，就往回走。\n后来第${n}扇门还是没有关上。` }).id);
+  ids.push(docs.import({ title: '合成日记', genre: '日记', body: '今天只写了一行字，然后就睡了。' }).id);
   join(docs.db, '日常', ...ids);
   docs.db.close();
   const app = buildApp(dir);
@@ -39,6 +40,18 @@ test('提炼风格界面 · 复制全文、核对返回结果、导入确认后�
   await page.goto(origin);
   await click('写作风格');
   await click('提炼风格');
+  await page.getByText(/^已选 4 \/ 4 篇/).waitFor();
+  // 筛选同时限定列表、文档和批量勾选，其他体裁的勾选不受影响。
+  const genre = page.getByLabel('按体裁筛选');
+  await page.locator('#study-reply').fill('先粘贴的内容');
+  await genre.selectOption({ label: '日记 · 1 篇' });
+  await page.getByText(/^已选 1 \/ 1 篇/).waitFor();
+  assert.equal(await page.locator('#study-reply').inputValue(), '先粘贴的内容');
+  await click('全部取消');
+  await page.getByText(/^已选 0 \/ 1 篇/).waitFor();
+  await genre.selectOption({ label: '全部体裁 · 4 篇' });
+  await page.getByText(/^已选 3 \/ 4 篇/).waitFor();
+  await genre.selectOption({ label: '随笔 · 3 篇' });
   await page.getByText(/^已选 3 \/ 3 篇/).waitFor();
   await page.locator('[data-study]').nth(2).uncheck();
   await page.getByText(/^已选 2 \/ 3 篇/).waitFor();
@@ -46,7 +59,7 @@ test('提炼风格界面 · 复制全文、核对返回结果、导入确认后�
   await page.getByText('已复制', { exact: true }).waitFor();
   const text = (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n');
   assert.equal(text, await page.locator('#study-text').inputValue());
-  assert.ok(text.includes('第1天早上') && !text.includes('合成文章'));
+  assert.ok(text.includes('第1天早上') && !text.includes('合成文章') && !text.includes('只写了一行字'));
   const [file] = await Promise.all([page.waitForEvent('download'), click('下载 Markdown')]);
   assert.equal(file.suggestedFilename(), '提炼风格-日常.md');
   assert.equal(fs.readFileSync(await file.path(), 'utf8'), text);

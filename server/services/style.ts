@@ -142,7 +142,7 @@ export function styleView(db: DatabaseSync, data: Fields) {
   if (data.export || data.distill) {
     const skip = data.skip ?? [];
     ensure(Array.isArray(skip) && skip.length <= 1000 && skip.every((x) => typeof x === 'string'));
-    const result = data.export ? styleExport(db, current, view.choices, genre, skip as string[]) : distill(db, current, skip as string[]);
+    const result = data.export ? styleExport(db, current, view.choices, genre, skip as string[]) : distill(db, current, skip as string[], string(data.only));
     return { ...result, token };
   }
   if (data.check !== undefined) return { list: shown(check(db, current, view, data.check)), token };

@@ -73,9 +73,19 @@ const guide = `# 提炼写作风格
 
 ## 文章`;
 
-export function distill(db: DatabaseSync, samples: Sample[], omit: string[]) {
+const unset = 'none';
+export function distill(db: DatabaseSync, samples: Sample[], omit: string[], genre = '') {
   // A draft that a model wrote says nothing about how the author writes, even after an outside check.
-  const own = samples.filter((s) => getDoc(db, s.id).origin === 'original').map((s) => ({ s, ...article(db, s) }));
+  const all = samples.filter((s) => getDoc(db, s.id).origin === 'original');
+  const genres = new Map<string, { id: string; name: string; count: number }>();
+  for (const s of all) {
+    const id = s.genre ?? unset;
+    const g = genres.get(id) ?? { id, name: s.genre ? s.genreName : '未指定体裁', count: 0 };
+    genres.set(id, { ...g, count: g.count + 1 });
+  }
+  // A genre that no longer has articles here falls back to all of them, and the page shows that.
+  const only = genres.has(genre) ? genre : '';
+  const own = all.filter((s) => !only || (s.genre ?? unset) === only).map((s) => ({ s, ...article(db, s) }));
   const chosen = own.filter((x) => x.text && !omit.includes(x.s.id));
   const text = chosen.length
     ? guide +
@@ -86,7 +96,10 @@ export function distill(db: DatabaseSync, samples: Sample[], omit: string[]) {
     : '';
   return {
     articles: own.map(({ s, text, omitted }) => ({ id: s.id, title: s.title, genre: s.genreName, chars: [...text].length, omitted, chosen: !!text && !omit.includes(s.id) })),
-    skipped: samples.length - own.length,
+    genres: [...genres.values()].sort((a, b) => b.count - a.count),
+    only,
+    total: all.length,
+    skipped: samples.length - all.length,
     text,
     mark: digest(text),
   };
