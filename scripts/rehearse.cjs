@@ -48,7 +48,8 @@ try {
         `待复核旧分类 ${count("documents WHERE genre_basis='legacy'")}，风格 ${count('style_profiles')}，成员 ${count('style_memberships')}，草稿 ${count('writing_drafts')}`,
     );
     db.close();
-    failed ||= broken || changed.length > 0;
+    // 版本 20 以后的迁移只新增表，旧表应逐行相同。
+    failed ||= broken || changed.length > 0 || (from >= 20 && moved.length > 0);
   }
 } finally {
   fs.rmSync(work, { recursive: true, force: true });

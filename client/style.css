@@ -1306,3 +1306,7 @@ label[hidden] {
   cursor: pointer;
   margin-bottom: 10px;
 }
+
+.rule-usage + .actions {
+  margin-top: 14px;
+}

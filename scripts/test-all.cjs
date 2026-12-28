@@ -17,7 +17,7 @@ const files = fs
 if (!files.length) throw Error('没有匹配的测试文件');
 const ui = files.filter((f) => fs.readFileSync(path.join(root, f), 'utf8').includes('chromium.launch'));
 // 耗时长的文件先启动，避免最后只剩一个慢文件。
-const slow = ['writing-ui', 'model-settings', 'identities'];
+const slow = ['phase6-ui', 'writing-ui', 'model-settings', 'identities'];
 const rank = (f) => (slow.findIndex((s) => f.includes(s)) + slow.length + 1) % (slow.length + 1);
 ui.sort((a, b) => rank(a) - rank(b));
 const logic = files.filter((f) => !ui.includes(f));

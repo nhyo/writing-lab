@@ -178,3 +178,39 @@ test('F08 旧任务升级后仍能打开、选材、提取规则和导入成稿'
     }
   }
 });
+
+test('H10 第六阶段每个迁移中途失败时都回到原版本，去掉故障后可继续升级', (t) => {
+  const { migrate } = require('../dist/db/connection');
+  const names = fs.readdirSync('server/db/migrations').filter((f) => f >= '021').sort();
+  assert.equal(names.length, 4);
+  for (const [i, broken] of names.entries()) {
+    const dir = temporary(t, 'phase6-rollback-');
+    // 停在前一版本，与已部署过中间版本的文库相同。
+    for (const version of new Set([20, 20 + i])) {
+      const home = path.join(dir, String(version));
+      fs.mkdirSync(home);
+      const { homes } = legacyLibrary(home, version);
+      const folder = path.join(home, 'broken');
+      fs.cpSync('server/db/migrations', folder, { recursive: true });
+      fs.appendFileSync(path.join(folder, broken), '\nINSERT INTO missing_table VALUES(1);');
+      for (const one of homes) {
+        const before = fingerprint(one);
+        const db = new DatabaseSync(path.join(one, 'writing-lab.sqlite'));
+        try {
+          const tables = () => db.prepare("SELECT name,sql FROM sqlite_master ORDER BY name").all();
+          const schema = tables();
+          assert.throws(() => migrate(db, folder), /missing_table/);
+          assert.equal(db.prepare('PRAGMA user_version').get().user_version, version);
+          assert.deepEqual(tables(), schema);
+          assert.deepEqual(fingerprint(one), before);
+          migrate(db);
+          assert.equal(db.prepare('PRAGMA user_version').get().user_version, 24);
+          assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+        } finally {
+          db.close();
+        }
+        assert.deepEqual(fingerprint(one), before);
+      }
+    }
+  }
+});

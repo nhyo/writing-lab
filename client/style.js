@@ -215,7 +215,7 @@ const StyleLab = (() => {
   function usageLine(r) {
     const u = used?.list.find((x) => x.rule === r.rule_id);
     if (!u) return r.active ? '<p>还没有用于起草。</p>' : '';
-    return `<p>用于 ${u.total} 份稿件${u.checkable ? `　${u.yes} 份遵守 · ${u.no} 份没有遵守 · ${u.back} 份被你改掉` : ''}　${b('used', '使用记录', r.rule_id, 'link')}</p>
+    return `<p class="rule-usage">用于 ${u.total} 份稿件${u.checkable ? `　${u.yes} 份遵守 · ${u.no} 份没有遵守 · ${u.back} 份被你改掉${u.open ? ` · ${u.open} 份未判断是否遵守` : ''}` : ''}　${b('used', '使用记录', r.rule_id, 'link')}</p>
  ${u.hints.map((h) => `<div class="note">${hint(h)}</div>`).join('')}`;
   }
   function usagePanel(r, u) {

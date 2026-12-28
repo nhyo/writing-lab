@@ -134,8 +134,14 @@ exports.legacyLibrary = (dir, version) => {
   index.close();
   const homes = [dir, path.join(dir, 'identities', second)];
   homes.forEach((home, i) => {
-    const db = open(home, version);
+    // 18 以后的文库由旧库升级而来，按同样的顺序执行迁移。
+    const db = open(home, Math.min(version, 18));
     fill(db, version, i ? '乙' : '甲');
+    if (version > 18) {
+      db.exec('PRAGMA foreign_keys=OFF; BEGIN');
+      for (const f of fs.readdirSync(folder).filter((f) => f.endsWith('.sql')).sort().slice(18, version)) db.exec(fs.readFileSync(path.join(folder, f), 'utf8'));
+      db.exec('PRAGMA user_version=' + version + '; COMMIT; PRAGMA foreign_keys=ON');
+    }
     db.close();
   });
   return { homes, second };

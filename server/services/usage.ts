@@ -148,6 +148,7 @@ export function usage(db: DatabaseSync, rules: Decisions['rules'], drafts: Sampl
         total: all.length,
         yes: tally(items, 'followed', 'yes'),
         no: tally(items, 'followed', 'no'),
+        open: tally(items, 'followed', 'unknown'),
         back: tally(items, 'changed', 'back'),
         checkable: !!template,
         hints,

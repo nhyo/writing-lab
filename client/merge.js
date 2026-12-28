@@ -115,7 +115,7 @@ const DraftMerge = (() => {
     panel(
       '我的修改',
       `<label class="check"><input type="checkbox" id="record-edits" ${v.record ? 'checked' : ''}> 记录我对模型文字的修改</label>
-      <p>只比较合并进正文的模型文字，不含你自己写的部分和导入的成稿。记录仅保存在本机，不会自动变成写作规则。关闭后，所有草稿都不再记录新的修改。</p>
+      <p>只比较合并进正文的模型文字，不含你自己写的部分和导入的成稿。记录仅保存在本机。同一种改法在多份稿件中重复出现后，「写作风格」会提出候选规则，由你确认。关闭后，所有草稿都不再记录新的修改。</p>
       ${v.open?.reviewed ? '<p>整理后没有新的改动。</p>' : v.open ? `<h3>本次修改 · ${v.open.edits.length} 处</h3>${listed(v.open.edits)}
       <div class="actions"><button class="primary" id="finish-edits">整理本次修改</button></div><small>这篇改完后再整理。没有改动也可以整理，表示你接受模型的写法。</small>` : v.rounds.length ? '' : `<p>${v.record ? '这篇草稿还没有合并过模型文字。' : '记录已关闭。'}</p>`}
       ${v.rounds
