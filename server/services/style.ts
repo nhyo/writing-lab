@@ -10,6 +10,7 @@ import { samplesFor } from './samples';
 import { describe, type Sample } from './statistics';
 import { baseline, enough } from './baseline';
 import { manuscripts, unassigned } from './learned';
+import { bring, check, distill, shown } from './distill';
 import { styleExport } from './export';
 import { usage } from './usage';
 import { recent } from './votes';
@@ -138,11 +139,13 @@ export function styleView(db: DatabaseSync, data: Fields) {
     const drafts = comparable(db, current);
     return { list: proposals(db, p, view, current, drafts), articles: current.length, drafts: drafts.length, limits: enough, edits: { count: manuscripts(db, p.id).length, unassigned: unassigned(db), ...recent }, token };
   }
-  if (data.export) {
+  if (data.export || data.distill) {
     const skip = data.skip ?? [];
     ensure(Array.isArray(skip) && skip.length <= 1000 && skip.every((x) => typeof x === 'string'));
-    return { ...styleExport(db, current, view.choices, genre, skip as string[]), token };
+    const result = data.export ? styleExport(db, current, view.choices, genre, skip as string[]) : distill(db, current, skip as string[]);
+    return { ...result, token };
   }
+  if (data.check !== undefined) return { list: shown(check(db, current, view, data.check)), token };
   if (data.usage) return { list: usage(db, view.rules, comparable(db, current)), token };
   if (data.topic)
     return {
@@ -162,6 +165,10 @@ export function styleChange(db: DatabaseSync, data: Fields) {
     if (data.action === 'scene') return createStyle(db, data);
     const { p, all, current, view, token } = context(db, required(data.profile));
     ensure(token === data.token, '档案已变化，请刷新后重试');
+    if (data.action === 'import') {
+      const now = () => context(db, p.id);
+      return { id: p.id, ...bring(db, p, now, data) };
+    }
     if (data.action === 'snapshot') saveSnapshot(db, p, current, view);
     else if (data.action === 'restore') restore(db, p, all, view, required(data.snapshot));
     else if (data.action === 'reset')

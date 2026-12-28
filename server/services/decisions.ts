@@ -13,6 +13,8 @@ export type Scope = (typeof scopes)[number];
 export const sourceOf = { global: '全局偏好', genre: '体裁偏好', style: '风格偏好' } as const;
 type Rule = {
   extracted: number;
+  // Brought back from an outside tool by the author.
+  imported?: number;
   template: string | null;
   bound: number | null;
   // The template of a rule that was learned from edits instead of articles.
@@ -54,6 +56,7 @@ export function history(db: DatabaseSync, p: Profile) {
   const versions = rows<Rule>(
     db,
     `SELECT v.*,r.method,EXISTS(SELECT 1 FROM extracted_rules e WHERE e.rule_id=r.id) extracted,
+      EXISTS(SELECT 1 FROM imported_rules i WHERE i.rule_id=r.id) imported,
       t.template,t.bound,l.template learned,
       (SELECT e.run_id FROM extracted_rules e WHERE e.rule_id=r.id) run FROM style_rules r JOIN style_rule_versions v ON v.rule_id=r.id LEFT JOIN rule_templates t ON t.rule_id=r.id
       LEFT JOIN rule_edits l ON l.rule_id=r.id

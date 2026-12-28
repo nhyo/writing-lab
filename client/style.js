@@ -7,11 +7,16 @@ const StyleLab = (() => {
     found,
     used,
     out,
+    study,
+    reply = '',
+    checked,
     asked = 0,
     tab = '统计概览';
-  const tabs = ['统计概览', '稳定特征', '规则与反例', '我的偏好', '来源与快照', '导出风格'];
+  const tabs = ['统计概览', '稳定特征', '规则与反例', '我的偏好', '来源与快照', '提炼风格', '导出风格'];
   // Passages the author has unticked, kept while the page stays open.
   const skipped = new Set();
+  const left = new Set();
+  const picked = new Set();
   const statuses = { candidate: '待确认', confirmed: '已确认', disabled: '已停用' };
   const verdicts = { support: '支持', counter: '反例', unknown: '证据不足' };
   const b = (act, label, v = '', cls = '') => button('style-' + act, label, v, cls);
@@ -57,14 +62,17 @@ const StyleLab = (() => {
   }
   async function load() {
     const items = profiles();
-    if (!items.some((p) => p.id === id))
+    if (!items.some((p) => p.id === id)) {
+      forgetReply();
       id = (items.find((p) => p.samples.length) || items[0])?.id || '';
+    }
     view = id ? await read() : null;
     await loadTab();
   }
   async function loadTab() {
     habits = view?.samples.length && tab === '稳定特征' ? await read({ habits: '1' }) : null;
     [found, used] = view && tab === '规则与反例' ? await Promise.all([read({ suggest: '1' }), read({ usage: '1' })]) : [];
+    study = view && tab === '提炼风格' ? await studying() : null;
     if (view && tab === '导出风格') [found, out] = await Promise.all([read({ suggest: '1' }), outgoing()]);
   }
   function draw() {
@@ -93,7 +101,7 @@ const StyleLab = (() => {
  <div class="style-tabs">${tabs.map((t) => b('tab', t, t, t === tab ? 'chosen' : '')).join('')}</div>
  ${view.omitted ? `<div class="note">当前组合未使用 ${view.omitted} 篇可用文章。 ${b('reset', '恢复全部可用文章', '', 'link')}</div>` : ''}
  ${!view.samples.length ? `<div class="note">「${esc(view.profile.name)}」还没有有效样本。${alternatives().length ? '可手选参考其他风格，或继续记录偏好。' : '可加入中文文章，或继续记录偏好。'} ${b('add', '加入文章', '', 'link')}</div>` : ''}
- ${[overview, steady, rules, preferences, history, sharing][tabs.indexOf(tab)]()}`
+ ${[overview, steady, rules, preferences, history, distilling, sharing][tabs.indexOf(tab)]()}`
     );
   }
   function chart(data, group, other) {
@@ -247,7 +255,7 @@ const StyleLab = (() => {
     const twin = like && view.rules.find((x) => x.rule_id === like.other);
     return `<section class="card" data-rule="${r.rule_id}">
  <div class="spread"><h2>${esc(r.statement)}</h2><div class="row">${tag(r.topic)}${tag(r.active ? '已启用' : r.status === 'confirmed' ? '缺少支持，已退出' : statuses[r.status], r.active ? 'good' : 'warn')}${over ? tag('同主题的' + over.source + '优先', 'warn') : ''}</div></div>
- <p>${esc(r.advice)} · ${r.method === 'question' ? '首句字面检查' : r.learned ? '从修改中归纳，每份稿件一票' : r.template ? (r.extracted ? '模型提取，本机逐篇判断' : '自动发现，逐篇判断') : r.extracted ? '模型提取' : '作者归纳'} · 第 ${r.revision} 版</p>
+ <p>${esc(r.advice)} · ${r.method === 'question' ? '首句字面检查' : r.learned ? '从修改中归纳，每份稿件一票' : r.template ? (r.extracted ? '模型提取，本机逐篇判断' : '自动发现，逐篇判断') : r.extracted ? '模型提取' : r.imported ? 'Codex 提炼，原句已核对' : '作者归纳'} · 第 ${r.revision} 版</p>
  <div class="row rule-counts">${Object.entries(verdicts)
    .map(([k, v]) => b('reviews', v + ' ' + r.counts[k], r.rule_id + ',' + k))
    .join('')}</div>
@@ -306,7 +314,7 @@ const StyleLab = (() => {
     const fresh = found.list.filter((x) => !x.rule);
     const line = (text, note, actions) => `<div class="spread decision"><div>${esc(text)}<br><small>${note}</small></div><div class="row">${actions}</div></div>`;
     return `<section class="card"><div class="spread"><h2>写法 · ${out.choices.length}</h2>${b('pref', '＋ 记录偏好')}</div>
- ${out.choices.length ? '<p>以下写法会一起导出。</p>' : '<div class="note">还没有生效的写法，不会代你编写。可以确认下面的建议，或记录自己的偏好。</div>'}
+ ${out.choices.length ? '<p>以下写法会一起导出。</p>' : `<div class="note">还没有生效的写法。可以确认下面的建议，记录自己的偏好，或 ${b('tab', '交给 Codex 提炼', '提炼风格', 'link')}</div>`}
  ${out.choices.length ? choices(out.choices) : ''}
  ${genrePicker('用于哪种体裁')}
  ${
@@ -342,33 +350,103 @@ const StyleLab = (() => {
     out = next;
     preview();
   }
-  // Copies exactly what is on screen, and only while it still matches the library.
-  async function take(which) {
+  // Hands over exactly what is on screen, and only while it still matches the library.
+  async function take(which, box, load, shown, file) {
     const turn = ++asked;
-    const next = await outgoing();
+    const next = await load();
     if (turn !== asked) return;
-    if (next.mark !== out.mark) {
+    if (next.mark !== shown.mark) {
       await refresh();
       return message('来源或写法已变化，预览已更新。请核对后再试');
     }
-    const { text } = out;
+    const { text } = shown;
     if (!text) return message('还没有可以导出的内容');
     if (which === 'copy') {
       try {
         await navigator.clipboard.writeText(text);
       } catch {
-        $('export-text').focus();
-        $('export-text').select();
+        const details = $(box).closest('details');
+        if (details) details.open = true;
+        $(box).focus();
+        $(box).select();
         return message('浏览器不允许自动复制，已选中全文，请按 Ctrl+C');
       }
       return message('已复制');
     }
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
-    link.download = `Codex增强版-${view.profile.name.replace(/[\\/:*?"<>|]/g, '_')}.md`;
+    link.download = `${file}-${view.profile.name.replace(/[\\/:*?"<>|]/g, '_')}.md`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 5000);
     message('已下载');
+  }
+
+  // The articles go out by hand, the findings come back by hand.
+  const studying = () => read({ distill: '1', skip: [...left] });
+  const studySize = () => `已选 ${study.articles.filter((x) => x.chosen).length} / ${study.articles.length} 篇 · 文档共 ${[...study.text].length} 字`;
+  function distilling() {
+    if (!study) return '';
+    return `<section class="card"><div class="spread"><h2>1 · 把文章交给 Codex</h2><div class="row"><small id="study-size">${studySize()}</small>${b('articles', '全部选中', 'all', 'compact')}${b('articles', '全部取消', 'none', 'compact')}</div></div>
+ <p>文档包含提炼要求和所选文章的全文，交给 Codex 就等于把这些文章发给它。文章标题不会带出，已排除的句子显示为“［略］”。</p>
+ <div class="checks">${study.articles.map((x) => `<label class="row"><input type="checkbox" data-study="${esc(x.id)}" ${x.chosen ? 'checked' : ''}><span>${esc(x.title)}</span><small>${esc(x.genre || '未指定体裁')} · ${x.chars} 字${x.omitted ? ` · 略去 ${x.omitted} 句` : ''}</small></label>`).join('') || '<p>这个风格里还没有可用的本人原稿。</p>'}</div>
+ ${study.skipped ? `<p>另有 ${study.skipped} 篇不是本人原稿，没有列出。</p>` : ''}
+ <div class="actions">${b('study-copy', '复制文档', '', 'primary')}${b('study-download', '下载 Markdown')}</div>
+ <details><summary>预览文档</summary><textarea id="study-text" readonly rows="14" aria-label="提炼文档">${esc(study.text)}</textarea></details></section>
+ <section class="card"><h2>2 · 导入提炼结果</h2>
+ <p>把 Codex 的回复完整粘贴到这里，或选择它保存的文件。程序会逐条核对引用的原句，不会联网。核对前不会保存任何内容。</p>
+ <textarea id="study-reply" rows="8" aria-label="Codex 返回的内容" placeholder="粘贴 Codex 返回的内容">${esc(reply)}</textarea>
+ <div class="actions">${b('check', '核对', '', 'primary')}<label class="file-pick">或选择文件<input type="file" id="study-file" accept=".json,.md,.txt"></label></div></section>
+ <div id="study-result">${findings()}</div>`;
+  }
+  function findings() {
+    if (!checked) return '';
+    const good = checked.list.filter((x) => x.ok),
+      bad = checked.list.filter((x) => !x.ok);
+    const quotes = (x) =>
+      `<details><summary>查看原句</summary>${x.quotes.map((q) => `<p>${tag(q.verdict === 'support' ? '支持' : '反例', q.verdict === 'support' ? 'good' : 'warn')} ${esc(q.text)}　${q.place ? button('source', `《${q.place.title}》`, [q.place.document, q.place.version, q.place.segments[0]].join(','), 'link') : tag('没有找到', 'warn')}</p>`).join('') || '<p>没有引用原句。</p>'}</details>`;
+    const count = (x) => `${x.support} 篇支持${x.counter ? ` · ${x.counter} 篇反例` : ''}${x.missing ? ` · ${x.missing} 处引用没有找到，已忽略` : ''}`;
+    return `<section class="card"><div class="spread"><h2>3 · 选择要导入的写法</h2><small id="pick-count">${picks()}</small></div>
+ ${good.length ? '<p>确认后的写法会进入润色提示词。只有一篇文章支持的，会先留作待确认。</p>' : '<div class="note">没有可以导入的写法，原因见下方。</div>'}
+ ${good.map((x) => `<div class="passage"><label><input type="checkbox" data-finding="${x.index}" ${picked.has(x.index) ? 'checked' : ''}><span><strong>${esc(x.topic)}</strong>　${esc(x.advice)}</span></label><div class="finding"><small>${esc(x.statement)}</small><small>${count(x)} ${x.support < 2 ? tag('只有一篇', 'warn') : ''}</small>${quotes(x)}</div></div>`).join('')}
+ ${good.length ? `<div class="actions">${b('import', '导入并确认', '1', 'primary')}${b('import', '只导入，稍后确认')}</div>` : ''}
+ ${bad.length ? `<details ${good.length ? '' : 'open'}><summary>不能导入 · ${bad.length} 条</summary>${bad.map((x) => `<div class="passage"><strong>第 ${x.index + 1} 条　${esc(x.topic || '没有主题')}</strong>　${esc(x.advice)}<br>${tag(x.why, 'warn')}${quotes(x)}</div>`).join('')}</details>` : ''}</section>`;
+  }
+  const picks = () => `已选 ${picked.size} / ${checked.list.filter((x) => x.ok).length} 条`;
+  async function restudy() {
+    const turn = ++asked;
+    const next = await studying();
+    if (turn !== asked || !$('study-text')) return;
+    study = next;
+    $('study-text').value = study.text;
+    $('study-size').textContent = studySize();
+    document.querySelectorAll('[data-study]').forEach((el) => (el.checked = !left.has(el.dataset.study)));
+    for (const act of ['study-copy', 'study-download']) document.querySelector(`[data-act=style-${act}]`).disabled = !study.text;
+  }
+  async function examine() {
+    checked = null;
+    $('study-result').innerHTML = '';
+    const text = $('study-reply').value;
+    const result = await read({ check: text });
+    checked = { ...result, text };
+    picked.clear();
+    for (const x of checked.list) if (x.ok) picked.add(x.index);
+    $('study-result').innerHTML = findings();
+    $('study-result').scrollIntoView({ block: 'start' });
+    message(`核对完成，${picked.size} 条可以导入`);
+  }
+  async function bring(confirm) {
+    if (!picked.size) return message('请至少选择一条写法');
+    const r = await api('style/change', { profile: id, token: checked.token, action: 'import', content: checked.text, picks: [...picked], confirm });
+    const waiting = r.added - r.confirmed;
+    forgetReply();
+    tab = '导出风格';
+    await refresh();
+    message(`已导入 ${r.added} 条${confirm ? `，确认 ${r.confirmed} 条` : ''}${waiting ? `。${waiting} 条待你确认${confirm ? '，因为只有一篇支持，或与已有写法相近' : ''}` : ''}`);
+  }
+  function forgetReply() {
+    reply = '';
+    checked = null;
+    picked.clear();
   }
   const scopeLabel = (p) => ({ global: '全局中文', genre: '体裁 · ' + p.label, style: '风格 · ' + p.label })[p.scope];
   const logLine = (p) =>
@@ -521,7 +599,7 @@ const StyleLab = (() => {
           .map(
             (x) => `<div class="piece">
  <div class="spread"><h3>${esc(x.title)}</h3><div class="row">${r.held ? tag(x.sent ? '参与提取' : '用于检验') : ''}${tag(verdicts[x.verdict], x.verdict === 'support' ? 'good' : 'warn')}</div></div>
- <p>${x.manual ? (r.extracted ? '证据标注' : '人工复核') : '本机检查'} · ${esc(x.reason)}</p>
+ <p>${x.manual ? (r.extracted ? '证据标注' : r.imported ? '原句标注' : '人工复核') : '本机检查'} · ${esc(x.reason)}</p>
  ${x.marks.map((m) => `<p>${button('source', verdicts[m.verdict] + ' · 定位原句', [x.id, x.version, m.segment].join(','), 'link')} ${esc(m.reason)} ${x.manual ? b('clear', '移除标注', r.rule_id + ',' + m.segment, 'compact') : ''}</p>`).join('')}
  ${x.pairs ? edited(x) : ''}
  ${!r.rule_id || x.pairs || (r.method === 'question' && !x.marks.length) ? '' : b('mark', '标注原句', r.rule_id + ',' + x.id, 'compact')}</div>`,
@@ -577,7 +655,17 @@ const StyleLab = (() => {
         return retick();
       case 'copy':
       case 'download':
-        return take(act);
+        return take(act, 'export-text', outgoing, out, 'Codex增强版');
+      case 'study-copy':
+      case 'study-download':
+        return take(act.slice(6), 'study-text', studying, study, '提炼风格');
+      case 'articles':
+        for (const x of study.articles) v === 'all' ? left.delete(x.id) : left.add(x.id);
+        return restudy();
+      case 'check':
+        return examine();
+      case 'import':
+        return bring(!!v);
       case 'scene':
         return form('新建风格', input('name', '风格名称'), '创建风格', (data) => {
           tab = tabs[0];
@@ -791,7 +879,24 @@ const StyleLab = (() => {
     }
   }
   document.addEventListener('change', (e) => {
-    const { passage } = e.target.dataset;
+    const { passage, study: article, finding: pick } = e.target.dataset;
+    if (article) {
+      e.target.checked ? left.delete(article) : left.add(article);
+      restudy().catch((err) => message(err.message));
+    }
+    if (pick) {
+      e.target.checked ? picked.add(Number(pick)) : picked.delete(Number(pick));
+      $('pick-count').textContent = picks();
+    }
+    if (e.target.id === 'study-file' && e.target.files[0]) {
+      const field = e.target;
+      run(async () => {
+        if (field.files[0].size > 2e6) throw Error('文件过大，请确认选择的是提炼结果');
+        reply = $('study-reply').value = await field.files[0].text();
+        field.value = '';
+        await examine();
+      });
+    }
     if (passage) {
       e.target.checked ? skipped.delete(passage) : skipped.add(passage);
       // run() drops work while busy, and a dropped tick would leave the preview behind.
@@ -800,6 +905,7 @@ const StyleLab = (() => {
     if (e.target.id === 'style-profile')
       run(async () => {
         id = e.target.value;
+        forgetReply();
         await refresh();
       });
     if (e.target.id === 'style-genre')
@@ -807,6 +913,10 @@ const StyleLab = (() => {
         genre = e.target.value;
         await refresh();
       });
+  });
+  // Whatever the author pasted survives a redraw, for example after opening a source.
+  document.addEventListener('input', (e) => {
+    if (e.target.id === 'study-reply') reply = e.target.value;
   });
   return { load, handle, render: draw };
 })();

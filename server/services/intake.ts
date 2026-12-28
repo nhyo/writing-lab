@@ -80,7 +80,7 @@ export function admit({ db, run, p, view: read, samples, drafts }: Intake, item:
 export function resembling(view: Decisions) {
   const open = view.rules.filter((r) => r.status !== 'disabled');
   return open
-    .filter((r) => r.status === 'candidate' && r.extracted)
+    .filter((r) => r.status === 'candidate' && (r.extracted || r.imported))
     .flatMap((r) => {
       const best = open
         .filter((x) => x !== r)

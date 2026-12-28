@@ -1537,3 +1537,24 @@ label[hidden] {
   display: block;
   margin: 4px 0 0 28px;
 }
+.checks label.row small {
+  margin-left: auto;
+}
+.finding {
+  margin-left: 28px;
+}
+.finding > small {
+  display: block;
+  margin-top: 4px;
+}
+.file-pick {
+  margin: 0;
+  font-weight: 400;
+}
+@media (max-width: 800px) {
+  .style-tabs {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 0 16px;
+  }
+}

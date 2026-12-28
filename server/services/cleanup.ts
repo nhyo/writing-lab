@@ -164,7 +164,7 @@ export function remove(docs: Documents, id: string, key: string) {
     db.prepare('DELETE FROM documents WHERE id=?').run(id);
     forget(db);
     const dropOrphan =
-      db.prepare(`DELETE FROM style_rules WHERE id=? AND id IN (SELECT rule_id FROM extracted_rules)
+      db.prepare(`DELETE FROM style_rules WHERE id=? AND id IN (SELECT rule_id FROM extracted_rules UNION SELECT rule_id FROM imported_rules)
       AND NOT EXISTS (SELECT 1 FROM style_rule_evidence e WHERE e.rule_id=style_rules.id)`);
     for (const rule of affected) dropOrphan.run(rule.rule_id);
     for (const m of check.materials) {
