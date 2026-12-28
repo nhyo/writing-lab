@@ -117,8 +117,9 @@ export class Documents {
       auto = { language: detectLanguage(body) };
     const origin = choice(data.origin ?? 'original', origins);
     const language = choice(data.language || auto.language, languages);
-    // Old experiments are archives and never join the catalogue.
-    const genre = area === 'legacy' ? null : (pickGenre(this.db, data) ?? null);
+    // Old experiments are archives and never join the catalogue. A finished draft keeps the genre
+    // of its task even if that genre was archived meanwhile.
+    const genre = area === 'legacy' ? null : (pickGenre(this.db, data, area === 'history' ? string(data.genreId) : null) ?? null);
     this.db
       .prepare(
         `INSERT INTO documents(id,user_id,title,language,genre,metadata,area,origin,basis,genre_id,genre_basis,genre_set)

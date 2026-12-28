@@ -152,3 +152,20 @@ export function memberStates(db: DatabaseSync, style: string): Member[] {
     return { id, title, genre, state, ready: !state };
   });
 }
+
+// Archiving keeps every record. Drafts that already use the style keep working.
+export function styleImpact(db: DatabaseSync, id: string) {
+  const style = getStyle(db, id);
+  const n = (sql: string) => Number(db.prepare(sql).get(id)!.n);
+  return {
+    ...style,
+    members: n('SELECT count(*) n FROM style_memberships WHERE profile_id=?'),
+    rules: n('SELECT count(*) n FROM style_rules WHERE profile_id=?'),
+    snapshots: n('SELECT count(*) n FROM style_profile_snapshots WHERE profile_id=?'),
+    preferences: n(`SELECT count(*) n FROM style_preferences p WHERE profile_id=? AND active=1 AND revision=(
+      SELECT max(revision) FROM style_preferences q
+      WHERE q.language=p.language AND q.profile_id=p.profile_id AND q.topic=p.topic)`),
+    tasks: n(`SELECT count(*) n FROM writing_tasks t WHERE json_extract(card,'$.style')=? AND revision=(
+      SELECT max(revision) FROM writing_tasks u WHERE u.id=t.id)`),
+  };
+}

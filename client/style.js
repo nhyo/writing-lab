@@ -13,6 +13,7 @@ const StyleLab = (() => {
   const read = (data = {}) => api('style/view', { profile: id, genre, ...data });
   const profiles = () =>
     state.profiles.filter((p) => p.language === 'zh-CN' && (!p.archived || p.id === id));
+  const archived = () => state.profiles.filter((p) => p.language === 'zh-CN' && p.archived);
   const alternatives = () => profiles().filter((p) => p.id !== id && p.samples.length);
   const save = async (data) => {
     const result = await api('style/change', { profile: id, token: view?.token, ...data });
@@ -30,7 +31,7 @@ const StyleLab = (() => {
   function draw() {
     const top = heading(
       '风格是你选定的一组参考文章，可以包含不同体裁。每篇等权，点击数字可核对原句。',
-      b('scene', '＋ 新建风格'),
+      (archived().length ? b('archived', `已归档 ${archived().length}`) : '') + b('scene', '＋ 新建风格'),
     );
     if (!view)
       return (
@@ -47,11 +48,12 @@ const StyleLab = (() => {
         .map((p) => `<option value="${p.id}" ${p.id === id ? 'selected' : ''}>${esc(p.name)}</option>`)
         .join(
           '',
-        )}</select>${tag(view.samples.length + ' 篇样本', 'good')}<small>${view.samples.reduce((n, s) => n + s.count, 0)} 句</small></div>
- <div class="row">${alternatives().length ? b('cross', '参考其他风格') : ''}${b('snapshot', '保存快照', '', 'primary')}</div></section>
+        )}</select>${tag(view.samples.length + ' 篇样本', 'good')}<small>${view.samples.reduce((n, s) => n + s.count, 0)} 句 · 共 ${view.members.length} 篇文章</small></div>
+ <div class="row">${alternatives().length ? b('cross', '参考其他风格') : ''}${b('manage', '管理风格')}${b('snapshot', '保存快照', '', 'primary')}</div></section>
+ ${view.profile.note || view.profile.archived ? `<p>${view.profile.archived ? tag('已归档', 'warn') + ' ' : ''}${esc(view.profile.note)}</p>` : ''}
  <div class="style-tabs">${tabs.map((t) => b('tab', t, t, t === tab ? 'chosen' : '')).join('')}</div>
  ${view.omitted ? `<div class="note">当前组合未使用 ${view.omitted} 篇可用文章。 ${b('reset', '恢复全部可用文章', '', 'link')}</div>` : ''}
- ${!view.samples.length ? `<div class="note">「${esc(view.profile.name)}」还没有有效样本。${alternatives().length ? '可手选参考其他风格，或继续记录偏好。' : '可加入中文文章，或继续记录偏好。'}</div>` : ''}
+ ${!view.samples.length ? `<div class="note">「${esc(view.profile.name)}」还没有有效样本。${alternatives().length ? '可手选参考其他风格，或继续记录偏好。' : '可加入中文文章，或继续记录偏好。'} ${b('add', '加入文章', '', 'link')}</div>` : ''}
  ${[overview, rules, preferences, history][tabs.indexOf(tab)]()}`
     );
   }
@@ -128,12 +130,64 @@ const StyleLab = (() => {
  <details><summary>选择记录 · ${view.preferences.length}</summary>${view.preferences.map(logLine).join('')}</details></section>`;
   }
   function history() {
-    return `<section class="card"><h2>参与统计的文章</h2><p>预览移除对各项指标和归纳的影响，不修改原文和权限。</p>
- ${view.samples.map((s) => `<div class="spread decision"><div>${openDoc(s.id, s.title)} ${sourceBadge(state.documents.find((d) => d.id === s.id))}　<small>${s.count} 句</small></div>${b('without', '预览移除', s.id, 'compact')}</div>`).join('')}</section>
+    return `<section class="card"><div class="spread"><h2>来源文章</h2>${b('add', '＋ 加入文章', '', 'primary')}</div><p>移出只影响本风格，不改变原文、体裁、授权和其他风格。规则证据与统计会按剩余文章重新核对。</p>
+ ${
+   view.members
+     .map((m) => {
+       const d = state.documents.find((x) => x.id === m.id);
+       const sample = view.samples.find((s) => s.id === m.id);
+       return `<div class="spread decision" data-member="${esc(m.id)}"><div class="badges">${openDoc(m.id, m.title)} ${sourceBadge(d)} ${m.ready ? `<small>${sample?.count ?? 0} 句</small>` : tag(m.state, 'warn')}</div>
+ <div class="row badges">${d?.area === 'library' ? `<select data-genre="${esc(m.id)}" aria-label="《${esc(m.title)}》的体裁">${genreOptions(d.genre_id)}</select>` : tag('历史稿')}${m.ready ? b('without', '预览移除', m.id, 'compact') : ''}${b('leave', '移出风格', m.id, 'compact')}</div></div>`;
+     })
+     .join('') || '<p>还没有文章。加入后才会产生统计和规则证据。</p>'
+ }</section>
  <section class="card"><h2>历史快照</h2><p>快照记录来源组合与版本。查看时按当前权限复算，已删除或范围变化的来源会跳过。</p>
  ${view.snapshots.map((s, i) => `<div class="spread decision"><div>第 ${view.snapshots.length - i} 份 · ${stamp(s.created)}　${s.size} 篇</div>${b('compare', '对比与回退', s.id, 'compact')}</div>`).join('') || '<p>尚未保存快照。</p>'}</section>`;
   }
 
+  function addPanel() {
+    const inside = new Set(view.members.map((m) => m.id));
+    // A draft in the history joins only while its current version has passed an external check.
+    const open = state.documents.filter(
+      (d) => !inside.has(d.id) && d.language === 'zh-CN' && (d.area === 'library' || (d.area === 'history' && d.passed)),
+    );
+    panel(
+      `加入文章 · ${view.profile.name}`,
+      `<form id="add-members"><div class="tools"><input type="search" id="add-query" placeholder="搜索标题或体裁" aria-label="搜索可加入的文章"><small id="add-count"></small></div>
+ <div class="checks">${
+   open
+     .map(
+       (d) =>
+         `<label data-text="${esc((d.title + ' ' + genreLabel(d.genre)).toLowerCase())}"><input type="checkbox" name="document" value="${esc(d.id)}"> ${esc(d.title)} <small>${esc(d.area === 'history' ? '历史稿 · 已通过外检' : genreLabel(d.genre))}${d.enabled ? '' : ' · 已禁用'}</small></label>`,
+     )
+     .join('') || '<p>没有其他可加入的中文文章。</p>'
+ }</div><p>可以混合不同体裁。加入不改变来源和授权，禁用或已排除的文章暂不参与统计。</p>
+ <div class="actions"><button class="primary">加入所选文章</button></div></form>`,
+    );
+    const f = $('add-members');
+    const count = () => ($('add-count').textContent = `已选 ${new FormData(f).getAll('document').length} 篇`);
+    count();
+    f.onchange = count;
+    $('add-query').oninput = (e) => {
+      const q = e.target.value.trim().toLowerCase();
+      for (const row of f.querySelectorAll('[data-text]')) row.hidden = !row.dataset.text.includes(q);
+    };
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      const documents = new FormData(f).getAll('document');
+      run(async () => {
+        if (!documents.length) throw Error('请选择文章');
+        modal.close();
+        await Shelf.members({ documents, add: [id] });
+      });
+    };
+  }
+  async function change(data, text) {
+    await api('styles', data);
+    if (modal.open) modal.close();
+    await refresh();
+    message(text);
+  }
   function form(heading, body, label, submit) {
     panel(
       heading,
@@ -245,6 +299,48 @@ const StyleLab = (() => {
           tab = tabs[0];
           return save({ action: 'scene', ...data });
         });
+      case 'add':
+        return addPanel();
+      case 'leave':
+        return Shelf.members({ documents: [v], remove: [id] });
+      case 'manage': {
+        const p = view.profile;
+        panel(
+          '管理风格',
+          `<form id="style-manage">${input('name', '风格名称', p.name)}${input('note', '说明（可选）', p.note)}<p>改名不影响规则、快照、偏好和已有草稿。历史记录保留当时的名称。</p>
+ <div class="actions"><button class="primary">保存</button>${p.archived ? b('unarchive', '恢复风格', p.id) : b('archive', '归档…', p.id)}</div></form>`,
+        );
+        $('style-manage').onsubmit = (e) => {
+          e.preventDefault();
+          const data = Object.fromEntries(new FormData(e.target));
+          run(() => change({ action: 'rename', id: p.id, revision: p.revision, ...data }, '已保存'));
+        };
+        return;
+      }
+      case 'archive': {
+        const info = await api('styles/' + v + '/impact');
+        return panel(
+          `归档「${info.name}」？`,
+          `<p>${info.members} 篇文章的归属、${info.rules} 条规则、${info.preferences} 条偏好和 ${info.snapshots} 份快照都会保留。${info.tasks} 份草稿继续使用这个风格。</p>
+ <p>归档后，其他草稿、文章和提取规则的选项中不再显示它，可从「已归档」恢复。</p>
+ <div class="actions">${button('close', '取消')}${b('archive-confirm', '确认归档', [v, info.revision].join(','), 'primary')}</div>`,
+        );
+      }
+      case 'archive-confirm':
+        if (rid === id) id = '';
+        return change({ action: 'archive', id: rid, revision: Number(arg) }, '已归档，可随时恢复');
+      case 'archived':
+        return panel(
+          '已归档的风格',
+          archived()
+            .map((p) => `<div class="spread decision"><div><strong>${esc(p.name)}</strong> <small>${p.members} 篇文章</small></div>${b('unarchive', '恢复', p.id, 'compact')}</div>`)
+            .join(''),
+        );
+      case 'unarchive': {
+        const p = state.profiles.find((x) => x.id === v);
+        id = v;
+        return change({ action: 'restore', id: v, revision: p.revision }, `已恢复「${p.name}」`);
+      }
       case 'method':
         return panel(
           '计算方法',

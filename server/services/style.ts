@@ -3,7 +3,7 @@ import { transaction } from '../db/connection';
 import { rows, string, digest, ensure, type Fields } from './common';
 import { decisions, required, revise } from './decisions';
 import { getGenre } from './genres';
-import { createStyle, getStyle } from './profiles';
+import { createStyle, getStyle, memberStates } from './profiles';
 import { samplesFor } from './samples';
 import { describe, type Sample } from './statistics';
 import { previous, restore, saveSnapshot, snapshots } from './snapshots';
@@ -53,7 +53,7 @@ export function styleView(db: DatabaseSync, data: Fields) {
     without = string(data.without),
     snapshot = string(data.snapshot);
   ensure([other, without, snapshot].filter(Boolean).length <= 1);
-  const base = { profile: p, token, snapshots: snaps, omitted: all.length - current.length };
+  const base = { profile: p, members: memberStates(db, p.id), token, snapshots: snaps, omitted: all.length - current.length };
   if (snapshot) {
     const old = previous(db, p, all, view, snapshot);
     return {

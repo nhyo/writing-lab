@@ -148,3 +148,33 @@ test('F02 迁移中途失败时回到原版本，数据与外键设置不变', (
   }
   assert.deepEqual(fingerprint(homes[0]), before);
 });
+
+test('F08 旧任务升级后仍能打开、选材、提取规则和导入成稿', async (t) => {
+  for (const version of [16, 18]) {
+    const dir = temporary(t, 'legacy-tasks-');
+    legacyLibrary(dir, version);
+    const app = buildApp(dir);
+    try {
+      const call = await enter(app, 'default');
+      const { tasks } = await call('writing');
+      const { profiles, genres } = await call('library');
+      const style = (name) => profiles.find((p) => p.name === name).id;
+      const [one, two] = ['t1', 't2'].map((id) => tasks.find((x) => x.id === id));
+      assert.deepEqual([one.card.genreId, one.card.style], [genres.find((g) => g.name === '技术随笔').id, style('技术随笔')]);
+      // 「待分类」变成未指定体裁，但仍找回原来的档案和它的偏好。
+      assert.deepEqual([two.card.genreId, two.card.style], [null, style('待分类')]);
+      for (const x of [one, two]) {
+        const query = { task: x.id, revision: x.revision };
+        const { sources } = await call('writing/options', { ...query, purpose: 'draft' });
+        assert.ok(sources.some((s) => s.kind === 'advice' && (x === two ? /风格偏好/ : /体裁偏好/).test(s.reason)));
+        const rules = await call('writing/options', { ...query, purpose: 'rules' });
+        assert.ok(rules.sources.length);
+        await call('writing/import', { ...query, body: `旧任务的新成稿 ${x.id}。` });
+      }
+      const history = await call('writing/t1/history');
+      assert.deepEqual(history.at(-1).card.genre, '技术随笔');
+    } finally {
+      await app.close();
+    }
+  }
+});

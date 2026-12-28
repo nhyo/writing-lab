@@ -392,5 +392,5 @@ const Shelf = (() => {
       run(() => setGenre(genre ? [genre] : [...picked], value));
     }
   });
-  return { render, ready, handle };
+  return { render, ready, handle, members };
 })();

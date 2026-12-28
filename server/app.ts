@@ -19,7 +19,7 @@ import { readDraft, saveDraft } from './services/tasks';
 import { mergeDraft } from './services/draft-merge';
 import { changeGenre, genreImpact, genres } from './services/genres';
 import { suggestions } from './services/suggestions';
-import { changeMembers, changeStyle } from './services/profiles';
+import { changeMembers, changeStyle, styleImpact } from './services/profiles';
 
 export function buildApp(folder?: string, provider?: Provider, detector?: Detector) {
   const app = Fastify({ bodyLimit: 32 * 1024 * 1024, logger: false });
@@ -129,6 +129,7 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
   route('GET', '/api/genres/:id/impact', ({ db }, req) => genreImpact(db, id(req)));
   route('POST', '/api/genres', ({ db }, req) => changeGenre(db, fields(req.body)));
   route('POST', '/api/styles', ({ db }, req) => changeStyle(db, fields(req.body)));
+  route('GET', '/api/styles/:id/impact', ({ db }, req) => styleImpact(db, id(req)));
   route('POST', '/api/styles/members', ({ db }, req) => changeMembers(db, fields(req.body)));
   route('POST', '/api/style/view', ({ db }, req) => styleView(db, fields(req.body)));
   route('POST', '/api/style/change', ({ db }, req) => styleChange(db, fields(req.body)));

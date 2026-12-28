@@ -6,7 +6,9 @@ const { openStore } = require('../dist/db/connection');
 const { Documents } = require('../dist/services/documents');
 const { Writing } = require('../dist/services/writing');
 const { genres, changeGenre, genreImpact } = require('../dist/services/genres');
-const { changeMembers } = require('../dist/services/profiles');
+const { changeMembers, changeStyle, styleImpact } = require('../dist/services/profiles');
+const { feedback } = require('../dist/services/feedback');
+const { reviseDraft } = require('../dist/services/revisions');
 const { styleView, styleChange } = require('../dist/services/style');
 const { samplesFor } = require('../dist/services/samples');
 const { impact, remove } = require('../dist/services/cleanup');
@@ -206,4 +208,140 @@ test('F04 批量加入和移出风格只影响所选成员，跳过其他语言'
   assert.throws(() => changeMembers(db, { documents: [a], add: [one], remove: [one] }));
   assert.throws(() => changeMembers(db, { documents: [a, 'none'], add: [one] }));
   assert.deepEqual(members()[a], [two]);
+});
+test('F07 移出一个风格只影响该风格的统计、规则证据和快照', (t) => {
+  const { docs, db } = setup(t);
+  const [a, b] = ['甲', '乙'].map((x) => docs.import({ title: x, body: `${x}为什么停下来？后来又走了。` }).id);
+  const one = join(db, '一', a, b),
+    two = join(db, '二', a, b);
+  const view = (id, extra) => styleView(db, { profile: id, ...extra });
+  const write = (id, data) => styleChange(db, { profile: id, token: view(id).token, ...data });
+  for (const id of [one, two]) {
+    write(id, { action: 'status', rule: id, status: 'confirmed' });
+    write(id, { action: 'snapshot' });
+    assert.deepEqual([view(id).rules[0].counts.support, view(id).rules[0].active], [2, true]);
+  }
+  const before = JSON.stringify(view(two));
+  changeMembers(db, { documents: [a, b], remove: [one] });
+  assert.deepEqual([view(one).samples.length, view(one).rules[0].counts.support, view(one).rules[0].active], [0, 0, false]);
+  const snapshot = view(one).snapshots[0].id;
+  assert.equal(view(one, { snapshot }).lost, 2);
+  assert.equal(JSON.stringify(view(two)), before);
+  // 回退快照不会替作者重新加入已移出的文章。
+  write(one, { action: 'restore', snapshot });
+  assert.equal(view(one).members.length, 0);
+  changeMembers(db, { documents: [a], add: [one] });
+  assert.equal(view(one).rules[0].counts.support, 1);
+  assert.equal(view(one, { snapshot }).lost, 1);
+});
+test('F07 历史稿的样本资格跟随版本，新版本需要重新登记外检', (t) => {
+  const { docs, db } = setup(t);
+  const writing = new Writing(docs, { name: '替身', model: 'mock', configured: true });
+  t.after(() => writing.close());
+  const task = writing.save({ topic: '题目' });
+  writing.manual({ task: task.id, revision: 1, body: '灯灭了。我们坐着没动。' });
+  const draft = docs.list().find((d) => d.area === 'history');
+  const style = join(db, '夜', draft.id);
+  const state = () => styleView(db, { profile: style }).members[0];
+  assert.deepEqual([state().ready, state().state], [false, '当前版本未通过外检']);
+  docs.setReport(draft.id, { version: draft.current_id, revision: docs.detail(draft.id).doc.revision, gptzero: 'Human', turnitin: '' });
+  assert.equal(state().ready, true);
+  reviseDraft(docs, draft.id, { action: 'edit', body: '灯灭了。我们坐着，没有动。', base: draft.current_id, revision: docs.detail(draft.id).doc.revision });
+  assert.equal(docs.detail(draft.id).version.number, 2);
+  assert.deepEqual([state().ready, state().state], [false, '当前版本未通过外检']);
+});
+test('F07 风格改名和归档保留成员、规则、偏好和草稿引用', (t) => {
+  const { docs, db } = setup(t);
+  const a = docs.import({ title: '甲', body: '为什么停下来？后来又走了。' }).id;
+  const id = join(db, '旧名', a);
+  const writing = new Writing(docs, { name: '替身', model: 'mock', configured: true });
+  t.after(() => writing.close());
+  const task = writing.save({ topic: '题目', style: id });
+  changeStyle(db, { action: 'rename', id, revision: 1, name: '新名', note: '短句为主' });
+  const { members, rules, tasks } = styleImpact(db, id);
+  assert.deepEqual([members, rules, tasks], [1, 1, 1]);
+  changeStyle(db, { action: 'archive', id, revision: 2 });
+  assert.throws(() => changeStyle(db, { action: 'restore', id, revision: 2 }), /刷新/);
+  assert.throws(() => changeStyle(db, { action: 'create', name: '新 名'.replace(' ', '') }), /已归档中恢复/);
+  assert.throws(() => changeMembers(db, { documents: [a], add: [id] }), /已归档/);
+  const { sources } = writing.options({ task: task.id, revision: 1, purpose: 'draft' });
+  assert.ok(sources.some((s) => s.document === a));
+  changeStyle(db, { action: 'restore', id, revision: 3 });
+  assert.equal(styleView(db, { profile: id }).profile.note, '短句为主');
+});
+
+test('F08 草稿的体裁与风格独立修改，规则可归入另一个风格', (t) => {
+  const { docs, db, genre } = setup(t);
+  const a = docs.import({ title: '雨', body: '雨落在铁皮棚上。', genre: '散文随笔' }).id;
+  const b = docs.import({ title: '相机', body: '先取出电池再测电压。', genre: '技术笔记' }).id;
+  const one = join(db, '一', a),
+    two = join(db, '二', b);
+  const sent = [];
+  const writing = new Writing(docs, {
+    name: '替身', model: 'mock', configured: true,
+    async complete(request) {
+      sent.push(request);
+      return { content: JSON.stringify({ items: [] }), model: 'mock', usage: null };
+    },
+  });
+  t.after(() => writing.close());
+  let task = writing.save({ topic: '题目', assistance: 'both', genreId: genre('散文随笔'), style: one });
+  task = writing.save({ ...task.card, id: task.id, revision: task.revision, genreId: genre('观点评论') });
+  assert.deepEqual([task.card.genre, task.card.style], ['观点评论', one]);
+  task = writing.save({ ...task.card, id: task.id, revision: task.revision, style: two });
+  assert.deepEqual([task.card.genre, task.card.style], ['观点评论', two]);
+  const query = { task: task.id, revision: task.revision };
+  const rules = writing.options({ ...query, purpose: 'rules', style: one });
+  assert.deepEqual(rules.sources.map((s) => s.document), [a]);
+  assert.equal(writing.list().tasks[0].card.style, two);
+  // 预览之后来源改了体裁或移出风格，旧预览都不能发送。
+  const draft = () => {
+    const { sources } = writing.options({ ...query, purpose: 'draft' });
+    const line = sources.find((s) => s.kind === 'example');
+    assert.equal(line.chosen, false);
+    return writing.preview({ ...query, purpose: 'draft', keys: [line.key] }).ticket;
+  };
+  const send = (ticket) => writing.send({ ticket, purpose: 'draft', confirm: true });
+  let ticket = draft();
+  docs.classify({ items: [{ id: b, revision: 1, genreId: genre('项目总结') }] });
+  return assert
+    .rejects(send(ticket), /预览已失效/)
+    .then(() => {
+      ticket = draft();
+      changeMembers(db, { documents: [b], remove: [two] });
+      return assert.rejects(send(ticket), /来源已变化/);
+    })
+    .then(() => assert.equal(sent.length, 0));
+});
+test('F08 体裁归档后旧草稿仍可保存与导入成稿', (t) => {
+  const { docs, db, genre } = setup(t);
+  const writing = new Writing(docs, { name: '替身', model: 'mock', configured: true });
+  t.after(() => writing.close());
+  const id = genre('学术论文');
+  const task = writing.save({ topic: '题目', genreId: id });
+  changeGenre(db, { action: 'archive', id, revision: 1 });
+  const next = writing.save({ ...task.card, id: task.id, revision: 1, audience: '同学' });
+  assert.equal(next.card.genre, '学术论文');
+  writing.manual({ task: task.id, revision: next.revision, body: '一段成稿。' });
+  assert.equal(docs.list()[0].genre, '学术论文');
+  assert.throws(() => writing.save({ topic: '新题目', genreId: id }), /已归档/);
+});
+test('F08 修订反馈的偏好只在所选范围生效', (t) => {
+  const { docs, db, genre } = setup(t);
+  const writing = new Writing(docs, { name: '替身', model: 'mock', configured: true });
+  t.after(() => writing.close());
+  const task = writing.save({ topic: '题目', genreId: genre('散文随笔') });
+  const style = join(db, '克制');
+  const { id, version } = writing.manual({ task: task.id, revision: 1, body: '雨下得很大。' });
+  const revision = () => docs.detail(id).doc.revision;
+  reviseDraft(docs, id, { action: 'edit', base: version, revision: revision(), body: '雨声盖过了说话。' });
+  const event = db.prepare("SELECT id FROM edit_events WHERE decision='pending' LIMIT 1").get().id;
+  feedback(docs, id, { event, revision: revision(), decision: 'preference', scope: 'style', target: style, topic: '描写', advice: '写声音' });
+  const advice = (card) => {
+    const x = writing.save({ topic: '另一题', ...card });
+    return writing.options({ task: x.id, revision: 1, purpose: 'draft' }).sources.filter((s) => s.kind === 'advice').length;
+  };
+  assert.deepEqual([advice({ style }), advice({ genreId: genre('散文随笔') }), advice({})], [1, 0, 0]);
+  feedback(docs, id, { event, revision: revision(), decision: 'disable' });
+  assert.equal(advice({ style }), 0);
 });
