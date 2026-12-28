@@ -1187,3 +1187,70 @@ label[hidden] {
 #preview .genre-field {
   max-width: 330px;
 }
+
+#notice button {
+  margin-left: 12px;
+  padding: 3px 10px;
+  color: var(--green);
+}
+#notice p {
+  color: inherit;
+  margin: 4px 0 0;
+}
+.entry .pick {
+  margin: 0;
+  align-self: flex-start;
+  padding-top: 4px;
+}
+.pick input[type='checkbox'] {
+  margin: 0;
+  width: 17px;
+  height: 17px;
+}
+.badges select {
+  width: auto;
+  max-width: 190px;
+  padding: 3px 8px;
+  font-size: 13px;
+}
+.batch {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 9px;
+  padding: 12px 15px;
+  margin-bottom: 12px;
+  background: #edf5f1;
+  border-radius: 10px;
+}
+.batch select {
+  width: auto;
+  max-width: 210px;
+}
+.checks {
+  display: grid;
+  gap: 4px;
+  max-height: 42vh;
+  overflow: auto;
+}
+.checks label {
+  margin: 0;
+  padding: 7px 0;
+  font-weight: 400;
+}
+@media (max-width: 800px) {
+  .entry {
+    position: relative;
+  }
+  .entry .pick {
+    position: absolute;
+    right: 16px;
+    padding: 4px;
+  }
+  .entry .title {
+    padding-right: 36px;
+  }
+}

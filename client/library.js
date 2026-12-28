@@ -2,9 +2,18 @@
 // 「我的文章」. Filters survive a refresh, so changing one row never loses the author's place.
 const Shelf = (() => {
   let view = 'all',
-    counter = 0;
+    counter = 0,
+    settled = Promise.resolve(),
+    shown = [],
+    undo = null;
+  // Only visible rows can be selected, so a batch never reaches an article hidden by a filter.
+  const picked = new Set();
+  const legacy = 'legacy';
   const filters = { query: '', genre: '', status: '' };
   const articles = () => state.documents.filter((d) => d.area === 'library');
+  const byId = (id) => state.documents.find((d) => d.id === id);
+  const unreviewed = () => articles().filter((d) => d.genre_basis === legacy);
+  const styles = () => state.profiles.filter((p) => p.language === 'zh-CN' && !p.archived);
   const unclassified = () => articles().filter((d) => !d.genre_id);
   const b = (act, label, v = '', cls = '') => button('shelf-' + act, label, v, cls);
   const option = (name, value, label) =>
@@ -12,7 +21,8 @@ const Shelf = (() => {
 
   function render() {
     const used = state.genres.filter((g) => g.count);
-    if (!used.some((g) => g.id === filters.genre)) filters.genre = '';
+    const waiting = unreviewed().length;
+    if (filters.genre === legacy ? !waiting : !used.some((g) => g.id === filters.genre)) filters.genre = '';
     const tab = (key, label) =>
       `<button type="button" data-act="shelf-view" data-value="${key}" aria-current="${view === key}">${label}</button>`;
     return (
@@ -20,10 +30,14 @@ const Shelf = (() => {
         '上传自己的原稿，在本机整理写法与素材。',
         button('import', '导入文件') + button('new', '＋  添加文章', '', 'primary'),
       ) +
-      `<div class="shelf-tabs">${tab('all', '全部文章 ' + articles().length)}${tab('blank', '未分类 ' + unclassified().length)}</div>
+      `<div class="shelf-tabs">${tab('all', '全部文章 ' + articles().length)}${tab('blank', '未分类 ' + unclassified().length)}${tab('genres', '体裁管理')}</div>${
+        view === 'genres'
+          ? catalogue()
+          : `${waiting && view === 'all' && filters.genre !== legacy ? `<div class="note">${waiting} 篇沿用升级前的旧分类，还没有复核。 ${b('review', '逐篇或批量复核', '', 'link')}</div>` : ''}
       <div class="tools"><input type="search" id="query" value="${esc(filters.query)}" placeholder="搜索标题、标签或正文" aria-label="搜索文章">
-      ${view === 'blank' ? '' : `<select aria-label="筛选体裁" id="genre">${option('genre', '', '全部体裁')}${used.map((g) => option('genre', g.id, g.name)).join('')}</select>`}
-      <select id="status" aria-label="筛选状态">${option('status', '', '全部状态')}${option('status', '1', '已启用')}${option('status', '0', '已禁用')}</select><small id="total"></small></div><div id="results"></div>`
+      ${view === 'blank' ? '' : `<select aria-label="筛选体裁" id="genre">${option('genre', '', '全部体裁')}${waiting ? option('genre', legacy, '旧分类，待复核 · ' + waiting) : ''}${used.map((g) => option('genre', g.id, g.name)).join('')}</select>`}
+      <select id="status" aria-label="筛选状态">${option('status', '', '全部状态')}${option('status', '1', '已启用')}${option('status', '0', '已禁用')}</select><small id="total"></small></div><div id="batch"></div><div id="results"></div>`
+      }`
     );
   }
   function ready() {
@@ -33,10 +47,14 @@ const Shelf = (() => {
           filters[id] = $(id).value;
           filter();
         };
-    filter();
+    settled = view === 'genres' ? Promise.resolve() : filter();
   }
-  const row = (d) => `<article class="entry" data-id="${esc(d.id)}"><div class="body">${openDoc(d.id, d.title, 'title')}<p>${esc(d.preview)}</p>
-    <div class="badges">${tag(genreLabel(d.genre), d.genre ? 'good' : 'warn')}${tag(languages[d.language])}${tag(origins[d.origin])}${sourceBadge(d)}${d.tags ? tag(d.tags) : ''}<small>第 ${d.number} 版</small></div></div>
+  const styleLabel = (d) => {
+    const names = d.styles.map((id) => state.profiles.find((p) => p.id === id)?.name).filter(Boolean);
+    return names.length > 2 ? `风格 · ${names[0]} 等 ${names.length} 个` : names.length ? '风格 · ' + names.join('、') : '＋ 加入风格';
+  };
+  const row = (d) => `<article class="entry" data-id="${esc(d.id)}"><label class="pick"><input type="checkbox" data-pick="${esc(d.id)}" aria-label="选择 ${esc(d.title)}" ${picked.has(d.id) ? 'checked' : ''}></label><div class="body">${openDoc(d.id, d.title, 'title')}<p>${esc(d.preview)}</p>
+    <div class="badges"><select data-genre="${esc(d.id)}" aria-label="《${esc(d.title)}》的体裁">${genreOptions(d.genre_id)}</select>${d.genre_basis === legacy ? tag('旧分类，待复核', 'warn') + b('keep', '确认沿用', d.id, 'compact') : ''}${b('styles', styleLabel(d), d.id, 'compact')}${tag(languages[d.language])}${tag(origins[d.origin])}${sourceBadge(d)}${d.tags ? tag(d.tags) : ''}<small>第 ${d.number} 版</small></div></div>
     <div>${!d.enabled ? tag('已禁用', 'warn') : `<small>风格 · ${statuses[d.style]}<br>素材 · ${statuses[d.material]}</small>`}</div><div class="actions">${openDoc(d.id, '查看文章', 'compact')}${button('delete', '彻底删除', d.id, 'danger compact')}</div></article>`;
 
   async function filter() {
@@ -53,11 +71,16 @@ const Shelf = (() => {
     const all = view === 'blank' ? unclassified() : articles();
     const docs = all.filter(
       (d) =>
-        (view === 'blank' || !filters.genre || d.genre_id === filters.genre) &&
+        (view === 'blank' ||
+          !filters.genre ||
+          (filters.genre === legacy ? d.genre_basis === legacy : d.genre_id === filters.genre)) &&
         (!filters.status || String(d.enabled) === filters.status) &&
         (matches.includes(d.id) || [d.title, d.tags, d.genre].join(' ').toLowerCase().includes(q)),
     );
+    shown = docs.map((d) => d.id);
+    for (const id of picked) if (!shown.includes(id)) picked.delete(id);
     $('total').textContent = docs.length + ' 篇文章';
+    batch();
     $('results').innerHTML = !articles().length
       ? empty(
           '从一篇原稿开始',
@@ -70,13 +93,226 @@ const Shelf = (() => {
           ? '<p>没有符合条件的文章。</p>'
           : `<div class="list">${docs.map(row).join('')}</div>`;
   }
+  function batch() {
+    const old = [...picked].filter((id) => byId(id).genre_basis === legacy).length;
+    $('batch').innerHTML = !shown.length
+      ? ''
+      : `<div class="batch">${b('all', picked.size === shown.length ? '取消全选' : `全选这 ${shown.length} 篇`, '', 'compact')}${
+          !picked.size
+            ? '<small>勾选文章后可批量改体裁、加入或移出风格。</small>'
+            : `<strong>已选 ${picked.size} 篇</strong>
+        <select id="batch-genre" aria-label="批量设置体裁"><option value="*">改体裁为…</option>${genreOptions('*')}</select>
+        ${b('batch-add', '加入风格', '', 'compact')}${b('batch-remove', '移出风格', '', 'compact')}
+        ${old ? b('batch-keep', `确认沿用旧分类 · ${old}`, '', 'compact') : ''}`
+        }</div>`;
+  }
+  function catalogue() {
+    return `<div class="spread section-head"><p>改名不影响已有文章、偏好和草稿。归档后不再出现在选项中，可随时恢复。</p>${b('genre-new', '＋ 新建体裁', '', 'primary')}</div>
+      <section class="card">${[...state.genres]
+        .sort((x, y) => x.archived - y.archived || y.count - x.count)
+        .map(
+          (g) => `<div class="decision spread" data-genre-row="${esc(g.id)}"><div class="row"><strong>${esc(g.name)}</strong>${g.count ? b('genre-open', g.count + ' 篇文章', g.id, 'link') : '<small>还没有文章</small>'}${g.archived ? tag('已归档', 'warn') : ''}</div>
+        <div class="row">${b('genre-rename', '重命名', g.id, 'compact')}${g.archived ? b('genre-restore', '恢复', g.id, 'compact') : b('genre-archive', '归档', g.id, 'compact')}</div></div>`,
+        )
+        .join('')}
+      <div class="decision"><strong>未分类</strong> <small>固定入口，共 ${unclassified().length} 篇，不能改名或删除。</small></div></section>`;
+  }
+
+  // After a change the same control keeps the focus. A row that left the list hands it to the next one.
+  async function update(done, ids = [], control = 'select') {
+    const first = shown.indexOf(ids[0]);
+    await refresh();
+    await settled;
+    const id = shown.includes(ids[0]) ? ids[0] : shown[Math.min(first, shown.length - 1)];
+    if (id && first >= 0 && page === 'library')
+      document.querySelector(`[data-id="${id}"] ${control}`)?.focus({ preventScroll: true });
+    done();
+  }
+  const undoButton = () => b('undo', '撤销');
+  async function classify(items, label, control) {
+    const { results } = await api('classify', { items });
+    const changed = results.filter((r) => r.ok && r.changed),
+      failed = results.filter((r) => !r.ok);
+    undo = changed.length && {
+      path: 'classify',
+      data: { items: changed.map((r) => ({ id: r.id, revision: r.revision, ...r.previous, genreId: r.previous.genreId ?? '', undo: true })) },
+    };
+    await update(
+      () => {
+        const problems = [...new Set(failed.map((r) => r.error))];
+        const text = [
+          changed.length ? `${changed.length > 1 ? changed.length + ' 篇' : '《' + title(changed[0].id) + '》'}${label}` : failed.length ? '' : '没有需要修改的文章',
+          failed.length ? `${failed.length} 篇未修改。${problems.slice(0, 3).join(' ')}${problems.length > 3 ? '…' : ''}` : '',
+        ].filter(Boolean);
+        message(text.join('。'), undo ? undoButton() : '');
+      },
+      items.map((x) => x.id),
+      control,
+    );
+  }
+  async function members(data) {
+    const result = await api('styles/members', data);
+    const documents = new Set([...result.added, ...result.removed].map(([, id]) => id));
+    undo = documents.size && { path: 'styles/members', pairs: result };
+    await update(() =>
+      message(
+        [
+          result.added.length ? `已加入 ${result.added.length} 项` : '',
+          result.removed.length ? `已移出 ${result.removed.length} 项` : '',
+          result.skipped ? `${result.skipped} 篇不是中文，已跳过` : '',
+          !documents.size && !result.skipped ? '所选文章已经是这个状态' : '',
+        ]
+          .filter(Boolean)
+          .join('，'),
+        undo ? undoButton() : '',
+      ),
+    );
+  }
+  async function takeBack() {
+    if (!undo) return;
+    const { path, data, pairs } = undo;
+    undo = null;
+    if (data) {
+      const { results } = await api(path, data);
+      const failed = results.filter((r) => !r.ok);
+      await update(() => message(failed.length ? `${failed.length} 篇之后又有更新，保留现状` : '已撤销'), data.items.map((x) => x.id));
+      return;
+    }
+    // Revert exactly the pairs that changed. Articles already in the style before stay in it.
+    const groups = {};
+    for (const [key, list] of [['add', pairs.removed], ['remove', pairs.added]])
+      for (const [style, id] of list) ((groups[key + style] ??= { documents: [], [key]: [style] }).documents.push(id));
+    for (const group of Object.values(groups)) await api(path, group);
+    await update(() => message('已撤销'));
+  }
+  const choose = (id, value, current) => ({ id, revision: byId(id).revision, ...(current ? {} : { genreId: value }) });
+  async function setGenre(ids, value, control) {
+    const apply = (genre) =>
+      classify(ids.map((id) => choose(id, genre.id)), genre.id ? `已改为「${genre.name}」` : '已移到未分类', control);
+    if (value === '+') return newGenre(apply);
+    return apply(value ? state.genres.find((g) => g.id === value) : { id: '' });
+  }
+
+  function stylePanel(ids, mode) {
+    const one = mode === 'edit' && byId(ids[0]);
+    const list = styles().filter((s) => mode !== 'remove' || ids.some((id) => byId(id).styles.includes(s.id)));
+    panel(
+      one ? '《' + one.title + '》的风格' : `${mode === 'add' ? '加入' : '移出'}风格 · ${ids.length} 篇`,
+      `<form id="member-form"><p>${one ? '一篇文章可以加入多个风格，也可以都不选。' : mode === 'add' ? '保留所选文章原有的其他风格。' : '只移出勾选的风格，其他风格不变。'}不改变体裁、来源和授权。</p>
+      <div class="checks">${list.map((s) => `<label><input type="checkbox" name="style" value="${esc(s.id)}" ${one && one.styles.includes(s.id) ? 'checked' : ''}> ${esc(s.name)} <small>${s.samples.length} 篇有效样本</small></label>`).join('') || `<p>${mode === 'remove' ? '所选文章没有加入任何风格。' : '还没有写作风格，可在下方新建。'}</p>`}</div>
+      ${mode === 'remove' ? '' : `<label>新建并加入<input name="fresh" maxlength="40" placeholder="例如 第一人称叙事"></label>`}
+      <div class="actions"><button class="primary">${mode === 'add' ? '加入' : mode === 'remove' ? '移出' : '保存'}</button></div></form>`,
+    );
+    $('member-form').onsubmit = (e) => {
+      e.preventDefault();
+      const chosen = new FormData(e.target).getAll('style');
+      const name = e.target.elements.namedItem('fresh')?.value.trim();
+      run(async () => {
+        const add = one ? chosen.filter((s) => !one.styles.includes(s)) : mode === 'add' ? chosen : [];
+        const remove = one
+          ? one.styles.filter((s) => !chosen.includes(s) && list.some((x) => x.id === s))
+          : mode === 'remove'
+            ? chosen
+            : [];
+        if (name) add.push((await api('styles', { action: 'create', name })).id);
+        if (!add.length && !remove.length) {
+          if (one) modal.close();
+          else message('请勾选写作风格');
+          return;
+        }
+        modal.close();
+        await members({ documents: ids, add, remove });
+      });
+    };
+  }
+
   async function handle(act, v) {
-    if (act === 'view') {
-      view = v;
+    const genre = state.genres.find((g) => g.id === v);
+    const saveGenre = async (data, text) => {
+      await api('genres', data);
       if (modal.open) modal.close();
-      page = 'library';
       await refresh();
+      message(text);
+    };
+    switch (act) {
+      case 'view':
+        view = v;
+        picked.clear();
+        if (modal.open) modal.close();
+        page = 'library';
+        return refresh();
+      case 'review':
+        filters.genre = legacy;
+        return refresh();
+      case 'undo':
+        return takeBack();
+      case 'keep':
+        return classify([choose(v, '', true)], '已确认沿用原体裁');
+      case 'styles':
+        return stylePanel([v], 'edit');
+      case 'all':
+        if (picked.size === shown.length) picked.clear();
+        else for (const id of shown) picked.add(id);
+        for (const box of document.querySelectorAll('[data-pick]')) box.checked = picked.has(box.dataset.pick);
+        return batch();
+      case 'batch-add':
+      case 'batch-remove':
+        return stylePanel([...picked], act.slice(6));
+      case 'batch-keep':
+        return classify(
+          [...picked].filter((id) => byId(id).genre_basis === legacy).map((id) => choose(id, '', true)),
+          '已确认沿用原体裁',
+        );
+      case 'genre-open':
+        view = 'all';
+        filters.genre = v;
+        return refresh();
+      case 'genre-new':
+        return newGenre(async (g) => {
+          await refresh();
+          message(`已新建体裁「${g.name}」`);
+        });
+      case 'genre-rename':
+        panel(
+          '重命名体裁',
+          `<form id="genre-form">${input('name', '体裁名称', genre.name)}<p>已有文章、偏好和草稿继续使用这个体裁。历史记录保留当时的名称。</p><button class="primary">保存名称</button></form>`,
+        );
+        $('genre-form').onsubmit = (e) => {
+          e.preventDefault();
+          const name = e.target.elements.namedItem('name').value;
+          run(() => saveGenre({ action: 'rename', id: v, revision: genre.revision, name }, '已重命名'));
+        };
+        return;
+      case 'genre-archive': {
+        const info = await api('genres/' + v + '/impact');
+        return panel(
+          `归档「${info.name}」？`,
+          `<p>${info.documents} 篇文章会保留这个体裁，${info.preferences} 条偏好和 ${info.tasks} 份草稿继续有效。不删除任何内容。</p>
+          <p>归档后，添加文章、改体裁和新草稿的选项中不再显示它。需要时可在体裁管理中恢复。</p>
+          <div class="actions">${button('close', '取消')}${b('genre-archive-confirm', '确认归档', [v, info.revision].join(','), 'primary')}</div>`,
+        );
+      }
+      case 'genre-archive-confirm': {
+        const [id, revision] = v.split(',');
+        return saveGenre({ action: 'archive', id, revision: Number(revision) }, '已归档，可随时恢复');
+      }
+      case 'genre-restore':
+        return saveGenre({ action: 'restore', id: v, revision: genre.revision }, `已恢复「${genre.name}」`);
     }
   }
+  document.addEventListener('change', (e) => {
+    const { pick, genre } = e.target.dataset;
+    if (pick) {
+      if (e.target.checked) picked.add(pick);
+      else picked.delete(pick);
+      batch();
+    }
+    if (genre || (e.target.id === 'batch-genre' && e.target.value !== '*')) {
+      const value = e.target.value;
+      // The list shows what is saved. It returns to the old value until the server accepts the new one.
+      e.target.value = genre ? (byId(genre).genre_id ?? '') : '*';
+      run(() => setGenre(genre ? [genre] : [...picked], value));
+    }
+  });
   return { render, ready, handle };
 })();

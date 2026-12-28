@@ -60,6 +60,22 @@ export function pickGenre(db: DatabaseSync, data: Fields, keep?: string | null, 
   return genre;
 }
 
+// Archiving only removes a genre from the lists of choices. Shown before the author decides.
+export function genreImpact(db: DatabaseSync, id: string) {
+  const genre = getGenre(db, id);
+  const n = (sql: string) => Number(db.prepare(sql).get(id)!.n);
+  return {
+    ...genre,
+    documents: n("SELECT count(*) n FROM documents WHERE genre_id=? AND area='library'"),
+    preferences: n(`SELECT count(*) n FROM style_preferences p WHERE genre_id=? AND active=1 AND revision=(
+      SELECT max(revision) FROM style_preferences q
+      WHERE q.language=p.language AND q.genre_id=p.genre_id AND q.topic=p.topic)`),
+    tasks: n(`SELECT count(*) n FROM writing_tasks t WHERE coalesce(json_extract(card,'$.genreId'),
+      (SELECT id FROM genres WHERE former=json_extract(card,'$.genre')))=? AND revision=(
+      SELECT max(revision) FROM writing_tasks u WHERE u.id=t.id)`),
+  };
+}
+
 export function changeGenre(db: DatabaseSync, data: Fields) {
   return transaction(db, () => {
     const action = choice(data.action, ['create', 'rename', 'archive', 'restore'] as const);

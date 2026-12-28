@@ -17,7 +17,7 @@ import { compareVersions } from './services/changes';
 import { revisionView, reviseDraft } from './services/revisions';
 import { readDraft, saveDraft } from './services/tasks';
 import { mergeDraft } from './services/draft-merge';
-import { changeGenre, genres } from './services/genres';
+import { changeGenre, genreImpact, genres } from './services/genres';
 import { changeMembers, changeStyle } from './services/profiles';
 
 export function buildApp(folder?: string, provider?: Provider, detector?: Detector) {
@@ -123,6 +123,8 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
   route('POST', '/api/revisions/:id/diff', ({ docs }, req) =>
     compareVersions(docs, id(req), fields(req.body)),
   );
+  route('POST', '/api/classify', ({ docs }, req) => docs.classify(fields(req.body)));
+  route('GET', '/api/genres/:id/impact', ({ db }, req) => genreImpact(db, id(req)));
   route('POST', '/api/genres', ({ db }, req) => changeGenre(db, fields(req.body)));
   route('POST', '/api/styles', ({ db }, req) => changeStyle(db, fields(req.body)));
   route('POST', '/api/styles/members', ({ db }, req) => changeMembers(db, fields(req.body)));

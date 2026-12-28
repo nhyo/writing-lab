@@ -4,6 +4,7 @@ import { unlinkSync, writeFileSync } from 'node:fs';
 import type { Store } from '../db/connection';
 import { transaction } from '../db/connection';
 import {
+  InputError,
   getDoc,
   getVersion,
   ensure,
@@ -19,7 +20,7 @@ import {
   type Doc,
 } from './common';
 import { segment, refresh, eligible } from './analysis';
-import { pickGenre } from './genres';
+import { getGenre, pickGenre } from './genres';
 import { addMember, getStyle } from './profiles';
 
 const origins = ['original', 'ai', 'translated', 'excerpt', 'external', 'unknown'] as const;
@@ -150,6 +151,45 @@ export class Documents {
     this.db
       .prepare('UPDATE documents SET genre_id=?,genre_basis=?,genre_set=CURRENT_TIMESTAMP WHERE id=?')
       .run(genre, genre && basis, id);
+  }
+  // Every row reports its own result, so one stale article never blocks or overwrites the others.
+  // Leaving `genreId` out confirms the genre the article already has.
+  classify(data: Fields) {
+    const items = data.items;
+    ensure(Array.isArray(items) && items.length > 0 && items.length <= 2000, '请选择文章');
+    return transaction(this.db, () => {
+      const results = items.map((raw) => {
+        const item = fields(raw);
+        try {
+          return this.classifyOne(item);
+        } catch (err) {
+          if (!(err instanceof InputError)) throw err;
+          return { id: string(item.id), ok: false as const, error: err.message };
+        }
+      });
+      return { results };
+    });
+  }
+  private classifyOne(item: Fields) {
+    const doc = getDoc(this.db, string(item.id));
+    ensure(doc.area === 'library', '历史稿仅供查阅');
+    const undo = item.undo === true;
+    ensure(item.genreId !== undefined || doc.genre_id, '请选择体裁');
+    const target = item.genreId === undefined ? doc.genre_id : string(item.genreId) || null;
+    const basis = undo && item.basis === 'legacy' ? 'legacy' : 'user';
+    const previous = { genreId: doc.genre_id, basis: doc.genre_basis };
+    // A repeated click finds its own result and changes nothing.
+    if (target === doc.genre_id && (!target || basis === doc.genre_basis))
+      return { id: doc.id, ok: true as const, changed: false, revision: doc.revision, previous };
+    ensure(doc.revision === item.revision, `《${doc.title}》已在别处更新，未做修改`);
+    if (target) {
+      const genre = getGenre(this.db, target);
+      ensure(undo || !genre.archived || target === doc.genre_id, `体裁「${genre.name}」已归档，请重新选择`);
+    }
+    this.setGenre(doc.id, target, basis);
+    this.db.prepare('UPDATE documents SET revision=revision+1 WHERE id=?').run(doc.id);
+    this.event(doc.id, 'genre');
+    return { id: doc.id, ok: true as const, changed: true, revision: doc.revision + 1, previous };
   }
   private link(targetId: string, sourceId: string) {
     const source = getDoc(this.db, sourceId);

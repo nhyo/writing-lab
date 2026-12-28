@@ -72,14 +72,19 @@ export function changeMembers(db: DatabaseSync, data: Fields) {
   return transaction(db, () => {
     const added: [string, string][] = [],
       removed: [string, string][] = [];
+    // Texts in other languages are reported and skipped, the rest of the batch still applies.
+    const usable = documents.filter((id) => {
+      const doc = one<{ area: string; language: string }>(db, 'SELECT area,language FROM documents WHERE id=?', id);
+      return doc.area !== 'legacy' && doc.language === 'zh-CN';
+    });
     for (const id of add) {
       const style = getStyle(db, id);
       ensure(!style.archived, `风格「${style.name}」已归档，请先恢复`);
-      for (const document of documents) if (addMember(db, style, document)) added.push([id, document]);
+      for (const document of usable) if (addMember(db, style, document)) added.push([id, document]);
     }
     for (const id of remove)
       for (const document of documents) if (removeMember(db, id, document)) removed.push([id, document]);
-    return { added, removed };
+    return { added, removed, skipped: add.length ? documents.length - usable.length : 0 };
   });
 }
 

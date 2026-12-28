@@ -91,12 +91,12 @@ function sourceBadge(d) {
   );
 }
 const openDoc = (id, label = title(id), cls = 'link') => button('open', label, id, cls);
-function message(text) {
+function message(text, action = '') {
   clearTimeout(noticeTimer);
   if (modal.open) $('error').textContent = text;
   else {
-    $('notice').textContent = text;
-    noticeTimer = setTimeout(() => ($('notice').textContent = ''), 5000);
+    $('notice').innerHTML = esc(text) + action;
+    noticeTimer = setTimeout(() => ($('notice').textContent = ''), action ? 12000 : 5000);
   }
 }
 async function api(path, body, method = body ? 'POST' : 'GET') {
