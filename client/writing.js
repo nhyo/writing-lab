@@ -1,6 +1,11 @@
 'use strict';
 const Writer = (() => {
-  const experiments = { cold: '温度 0.3', warm: '温度 0.9', narrow: 'Top-p 0.9', full: 'Top-p 1.0' };
+  const experiments = {
+    cold: '温度 0.3',
+    warm: '温度 0.9',
+    narrow: 'Top-p 0.9',
+    full: 'Top-p 1.0',
+  };
   const assist = {
     offline: '仅本机，不调用模型',
     extract: '允许提取候选',
@@ -39,103 +44,242 @@ const Writer = (() => {
     pairs = [],
     purpose = 'draft',
     options,
-    tab = 'sources',
+    tab = 'editor',
     preview;
   const taskInfo = () => ({ task: task.id, revision: task.revision });
   const query = () => ({ ...taskInfo(), purpose });
+  let manuscript = '',
+    edit = 0,
+    changed = false,
+    timer,
+    saving;
+  let settingsOpen = !matchMedia('(max-width: 820px)').matches;
+  const count = (s) => {
+    let size = 0;
+    for (const ch of s) if (!/\s/u.test(ch)) size++;
+    return size + ' 字';
+  };
   async function load() {
     data = await api('writing');
-    task = data.tasks.find((t) => t.id === task?.id) ?? data.tasks[0];
-    if (task) {
-      [options, history, pairs] = await Promise.all([
-        api('writing/options', query()),
-        api('writing/' + task.id + '/history'),
-        api('pairs/' + task.id),
-      ]);
+    if (task !== null) task = data.tasks.find((t) => t.id === task?.id) ?? data.tasks[0];
+    if (!task) {
+      tab = 'editor';
+      history = [];
+      manuscript = '';
+      edit = 0;
+      return;
+    }
+    [options, history, pairs] = await Promise.all([
+      tab === 'sources' ? api('writing/options', query()) : null,
+      api('writing/' + task.id + '/history'),
+      tab === 'blind' ? api('pairs/' + task.id) : [],
+    ]);
+    if (tab === 'editor') {
+      const draft = await api('writing/' + task.id + '/draft');
+      task = { id: draft.id, revision: draft.revision, card: draft.card };
+      manuscript = draft.body;
+      edit = draft.edit;
     }
   }
-  function dashboard() {
-    const headingBlock = heading(
-      '把提纲、个人写法与核实过的事实整理成中文初稿。',
-      button('model-settings', '模型设置') + b('new', '＋ 新建任务', '', 'primary'),
-    );
-    if (!task)
-      return (
-        headingBlock +
-        empty(
-          '先写下一个主题',
-          '写作要求和提纲保存在本机。可手动导入成稿，或逐次确认模型请求。',
-          b('new', '创建第一个任务', '', 'primary'),
-        )
-      );
-    const c = task.card;
+  function choices() {
     return (
-      headingBlock +
-      `<div class="spread scene"><div class="row"><select id="writing-task" aria-label="选择写作任务">${data.tasks.map((t) => `<option value="${t.id}" ${task.id === t.id ? 'selected' : ''}>${esc(t.card.topic)}</option>`).join('')}</select>${tag(c.genre, 'good')}${tag('第 ' + task.revision + ' 版')}</div>
- <div class="row">${b('edit', '编辑任务')}${b('import', '导入成稿')}${b('anchors', '关键句补写')}</div></div>
- <section class="card task-brief"><div class="spread"><h2>${esc(c.topic)}</h2>${tag(assist[c.assistance])}</div>
- <p>${esc([c.audience, c.purpose, '约 ' + c.length + ' 字'].filter(Boolean).join(' · '))}</p>
- ${c.outline ? `<div class="task-outline">${esc(c.outline)}</div>` : '<p>可在编辑任务中补充提纲、读者和写作要求。</p>'}
- ${[
-   ['必要事实', c.facts],
-   ['约束', c.constraints],
-   ['引用', c.references],
- ]
-   .map(([k, v]) => (v ? `<p>${k}　${esc(v)}</p>` : ''))
-   .join('')}</section>
- <div class="style-tabs">${b('tab', '来源与预览', 'sources', tab === 'sources' ? 'chosen' : '')}${b('tab', '写作历史 · ' + history.length, 'history', tab === 'history' ? 'chosen' : '')}${b('tab', '同题对照', 'compare', tab === 'compare' ? 'chosen' : '')}${b('tab', '首稿盲评', 'blind', tab === 'blind' ? 'chosen' : '')}</div>
- ${tab === 'sources' ? sources() : tab === 'history' ? runs() : tab === 'blind' ? Blind.setup(history, pairs) : compare()}`
+      (!task ? '<option value="">新草稿</option>' : '') +
+      data.tasks
+        .map(
+          (t) =>
+            `<option value="${t.id}" ${task?.id === t.id ? 'selected' : ''}>${esc(t.card.topic)}</option>`,
+        )
+        .join('')
     );
+  }
+  function dashboard() {
+    const tabs = {
+      editor: '正文',
+      sources: '来源与预览',
+      history: '写作历史 · ' + history.length,
+      compare: '同题对照',
+      blind: '首稿盲评',
+    };
+    return `<div class="spread draft-heading"><div class="row"><h1>写作台</h1>
+    <select id="writing-task" aria-label="切换草稿">${choices()}</select>${tab === 'editor' ? '' : tag(task.card.genre, 'good') + tag(assist[task.card.assistance])}</div>
+    <div class="row">${tab === 'editor' ? b('toggle', settingsOpen ? '收起设置' : '写作设置') : b('import', '导入成稿') + b('anchors', '关键句补写')}${b('new', '＋ 新建草稿', '', 'primary')}</div></div>
+    <div class="style-tabs draft-tabs">${Object.entries(tabs)
+      .map(([k, v]) => b('tab', v, k, k === tab ? 'chosen' : ''))
+      .join('')}</div>
+    ${tab === 'editor' ? editor(task?.card || {}) : tab === 'sources' ? sources() : tab === 'history' ? runs() : tab === 'blind' ? Blind.setup(history, pairs) : compare()}`;
   }
   function sampleGenres() {
     return state.profiles
       .filter((p) => p.language === 'zh-CN' && p.samples.length)
       .map(({ genre, samples }) => ({
         genre,
-        count: samples.length + ' 篇 · ' + samples.reduce((n, s) => n + s.sentence_count, 0) + ' 句',
+        count:
+          samples.length + ' 篇 · ' + samples.reduce((n, s) => n + s.sentence_count, 0) + ' 句',
       }));
   }
   function noRuleSources() {
     const others = sampleGenres().filter((p) => p.genre !== task.card.genre);
     return `<section class="card"><h3>「${esc(task.card.genre)}」暂无可提取的原句</h3>
  <p>提取规则只使用与任务体裁相同的中文风格样本。要保留当前体裁，请在「我的文章」检查文章的体裁、启用状态和风格用途。</p>
- ${others.length ? `<p>也可以选择有样本的体裁，核对后保存任务。文章分类不会改变。</p>
- <div class="row">${others.map(({ genre, count }) => b('genre', genre + ' · ' + count, genre, 'compact')).join('')}</div>` : '<p>当前身份还没有可用的中文风格样本。可添加中文原稿，或到「写作风格」检查是否已排除样本。</p>'}
+ ${
+   others.length
+     ? `<p>也可以选择有样本的体裁，核对后保存体裁。文章分类不会改变。</p>
+ <div class="row">${others.map(({ genre, count }) => b('genre', genre + ' · ' + count, genre, 'compact')).join('')}</div>`
+     : '<p>当前身份还没有可用的中文风格样本。可添加中文原稿，或到「写作风格」检查是否已排除样本。</p>'
+ }
  </section>`;
   }
-  function editor(c = {}) {
-    panel(
-      c.topic ? '编辑写作任务' : '新建写作任务',
-      `<form class="writing-form" id="task-form">${input('topic', '主题', c.topic)}
- <div class="grid"><label>体裁<input name="genre" list="writing-genres" value="${esc(c.genre || '技术随笔')}"></label>${input('audience', '读者', c.audience)}${input('purpose', '用途', c.purpose)}
- <label>目标字数<input type="number" name="length" value="${c.length || 1000}" required min="50" max="4000"></label></div>
- <datalist id="writing-genres">${sampleGenres().map(({ genre, count }) => `<option value="${esc(genre)}">${esc(count)}</option>`).join('')}</datalist>
- ${area('outline', '提纲 · 每段一行，可直接调整顺序', c.outline)}${area('facts', '本次必要事实 · 含角色和数字', c.facts, 2)}${area('constraints', '写作要求与禁用内容', c.constraints, 2)}
- ${input('references', '引用要求', c.references)}
- ${select('assistance', '允许的模型协助', assist, c.assistance || 'offline')}
- <p>保存不会调用模型。每次提取和起草都要单独核对发送内容。</p>
- <div class="actions"><button class="primary">保存任务</button></div></form>`,
+  function editor(c) {
+    return `<form id="task-form" class="draft-workspace" autocomplete="off">
+      <section class="card manuscript">
+        <input aria-label="草稿标题" name="topic" placeholder="无标题草稿" value="${esc(c.topic)}" maxlength="500">
+        <textarea id="draft-body" name="body" aria-label="草稿正文" placeholder="从这里开始写作…" maxlength="2000000">\n${esc(manuscript)}</textarea>
+        <div class="spread draft-footer">
+          <div class="row"><small id="draft-count">${count(manuscript)}</small><small role="status" id="draft-status">${edit ? '已保存到本机' : '自动保存到本机'}</small></div>
+          <div class="row">${b('download', '导出 TXT', '', 'compact')}${b('save', '保存草稿', '', 'compact primary')}</div>
+        </div>
+      </section>
+      <aside class="card draft-settings" ${settingsOpen ? '' : 'hidden'}>
+        <div class="spread"><h3>写作设置</h3>${button('model-settings', '模型设置', '', 'link compact')}</div>
+        <div class="grid"><label>体裁<input name="genre" list="writing-genres" maxlength="120" value="${esc(c.genre || '技术随笔')}"></label>
+        <label>目标字数<input type="number" name="length" value="${c.length || 1000}" required min="50" max="4000"></label></div>
+        <datalist id="writing-genres">${sampleGenres()
+          .map(({ genre, count }) => `<option value="${esc(genre)}">${esc(count)}</option>`)
+          .join('')}</datalist>
+        <div class="grid">${input('audience', '读者', c.audience)}${input('purpose', '用途', c.purpose)}</div>
+        ${area('outline', '提纲', c.outline)}
+        ${select('assistance', '允许的模型协助', assist, c.assistance || 'offline')}
+        <small>正文仅存本机。模型起草使用标题、写作设置和你核对的来源。</small>
+        <details><summary>事实、写作要求与引用</summary>
+        ${area('facts', '本次必要事实 · 含角色和数字', c.facts, 2)}${area('constraints', '写作要求与禁用内容', c.constraints, 2)}
+        ${input('references', '引用要求', c.references)}</details>
+        <div class="row">${b('import', '导入成稿', '', 'compact')}${b('anchors', '关键句补写', '', 'compact')}</div>
+      </aside></form>`;
+  }
+  function toggleSettings(open) {
+    settingsOpen = open;
+    document.querySelector('.draft-settings').hidden = !open;
+    document.querySelector('[data-act=write-toggle]').textContent = open ? '收起设置' : '写作设置';
+    if (open && matchMedia('(max-width: 820px)').matches)
+      document.querySelector('.draft-settings').scrollIntoView({ block: 'start' });
+  }
+  function statusText(text, failed = false) {
+    $('draft-status').textContent = text;
+    $('draft-status').classList.toggle('save-error', failed);
+  }
+  async function persist(form) {
+    if (!form.checkValidity()) {
+      toggleSettings(true);
+      form.reportValidity();
+      throw Error('请检查写作设置');
+    }
+    const values = Object.fromEntries(new FormData(form));
+    statusText('保存中…');
+    const saved = await api('writing/drafts', {
+      ...values,
+      topic:
+        values.topic.trim() ||
+        task?.card.topic?.match(/^无标题草稿( · \d+)?$/)?.[0] ||
+        '无标题草稿 · ' + (data.tasks.length + 1),
+      length: Number(values.length),
+      edit,
+      ...(task ? { id: task.id, revision: task.revision } : {}),
+    });
+    edit = saved.edit;
+    task = { id: saved.id, revision: saved.revision, card: saved.card };
+    manuscript = values.body;
+    data.tasks = [task, ...data.tasks.filter((t) => t.id !== task.id)];
+    if (
+      $('writing-task').value !== task.id ||
+      $('writing-task').selectedOptions[0]?.textContent !== task.card.topic
+    )
+      $('writing-task').innerHTML = choices();
+  }
+  async function flush(create = false) {
+    const form = $('task-form');
+    if (!form) return;
+    clearTimeout(timer);
+    if (create && !task && !saving) changed = true;
+    if (saving) await saving;
+    while (changed) {
+      if (saving) {
+        await saving;
+        continue;
+      }
+      changed = false;
+      saving = persist(form)
+        .catch((err) => {
+          changed = true;
+          statusText('未保存 · ' + err.message, true);
+          throw err;
+        })
+        .finally(() => {
+          saving = null;
+        });
+      await saving;
+      statusText(changed ? '尚有修改' : '已保存到本机');
+    }
+  }
+  async function leave(create = false) {
+    const form = $('task-form');
+    if (!form) return;
+    await flush(create);
+    form.inert = true;
+  }
+  function edited(e) {
+    if (e.target.form?.id !== 'task-form') return;
+    changed = true;
+    statusText('尚有修改');
+    if (e.target.id === 'draft-body') $('draft-count').textContent = count(e.target.value);
+    clearTimeout(timer);
+    if (!e.isComposing) timer = setTimeout(() => flush().catch(() => {}), 800);
+  }
+  document.addEventListener('input', edited);
+  document.addEventListener('compositionend', edited);
+  document.addEventListener('submit', (e) => {
+    if (e.target.id !== 'task-form') return;
+    e.preventDefault();
+    run(() => flush(true));
+  });
+  document.addEventListener('keydown', (e) => {
+    if (!e.target.closest('#task-form') || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's')
+      return;
+    e.preventDefault();
+    run(() => flush(true));
+  });
+  function downloadDraft() {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(
+      new Blob([$('draft-body').value], { type: 'text/plain;charset=utf-8' }),
     );
-    const f = $('task-form');
-    f.elements.namedItem('topic').required = true;
-    f.onsubmit = (e) => {
+    a.download = ($('task-form').elements.topic.value.trim() || '无标题草稿') + '.txt';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+  function changeGenre(genre) {
+    panel(
+      '更改草稿体裁',
+      `<form id="change-genre">${input('genre', '体裁', genre)}
+      <p>只修改本草稿的设置，文章分类保持不变。</p><button class="primary">保存体裁</button></form>`,
+    );
+    $('change-genre').onsubmit = (e) => {
       e.preventDefault();
       run(async () => {
-        const values = Object.fromEntries(new FormData(f));
         task = await api('writing/tasks', {
-          ...values,
-          length: Number(values.length),
-          ...(c.topic ? { id: task.id, revision: task.revision } : {}),
+          ...task.card,
+          id: task.id,
+          revision: task.revision,
+          genre: e.target.elements.genre.value,
         });
         modal.close();
-        if (!c.topic || tab !== 'sources') purpose = 'draft';
-        tab = 'sources';
         await refresh();
       });
     };
   }
   function sources() {
-    const allowed = ['both', purpose === 'draft' ? 'draft' : 'extract'].includes(task.card.assistance);
+    const allowed = ['both', purpose === 'draft' ? 'draft' : 'extract'].includes(
+      task.card.assistance,
+    );
     const groups = purpose === 'draft' ? ['advice', 'fact', 'example'] : ['sentence'];
     const header = `<div class="spread section-head"><div class="row">${['draft', 'rules', 'facts'].map((k) => b('mode', modes[k], k, k === purpose ? 'primary' : '')).join('')}</div>
  ${tag(data.provider.name + ' · ' + data.provider.model + (data.provider.configured ? ' · 已配置' : ' · 未配置'), data.provider.configured ? 'good' : 'warn')}</div>`;
@@ -167,7 +311,7 @@ const Writer = (() => {
  <p>固定任务和来源，分别预览同一参数的两个值，到首稿盲评中对照。每次只发送一份请求。Flash 非思考模式仅支持温度实验。服务端内部采样过程无法直接核实。</p></details>`
      : ''
  }
- <div class="spread"><p>${allowed ? '预览在本机完成，最多 ' + data.maxInput + ' 个输入字符。' : '请先编辑任务，选择允许的协助范围。'}</p>${allowed ? b('preview', '核对发送内容', '', 'primary') : b('edit', '设置协助范围')}</div>`;
+ <div class="spread"><p>${allowed ? '预览在本机完成，最多 ' + data.maxInput + ' 个输入字符。' : '请在写作设置中选择允许的协助范围。'}</p>${allowed ? b('preview', '核对发送内容', '', 'primary') : b('edit', '设置协助范围')}</div>`;
   }
   const result = (r) => state.documents.find((d) => d.id === r.document_id);
   const stamp = (r) =>
@@ -202,7 +346,9 @@ const Writer = (() => {
  ${b('pair', '并排查看', '', 'primary')}</section><div id="paired"></div>`;
   }
   async function pair() {
-    const runs = [$('left-run'), $('right-run')].map((el) => history.find((r) => r.id === el.value));
+    const runs = [$('left-run'), $('right-run')].map((el) =>
+      history.find((r) => r.id === el.value),
+    );
     if (runs[0] === runs[1]) throw Error('请选择不同稿件');
     const [a, b2] = runs;
     const comparable =
@@ -274,7 +420,9 @@ const Writer = (() => {
     };
   }
   async function prepare() {
-    const keys = [...document.querySelectorAll('[name=writing-source]:checked')].map((x) => x.value);
+    const keys = [...document.querySelectorAll('[name=writing-source]:checked')].map(
+      (x) => x.value,
+    );
     preview = await api('writing/preview', {
       ...query(),
       keys,
@@ -349,11 +497,29 @@ const Writer = (() => {
   async function handle(act, v) {
     switch (act) {
       case 'new':
-        return editor();
+        task = null;
+        tab = 'editor';
+        purpose = 'draft';
+        history = [];
+        manuscript = '';
+        edit = 0;
+        render();
+        $('draft-body').focus();
+        return;
+      case 'save':
+        return flush(true);
+      case 'download':
+        return downloadDraft();
+      case 'toggle':
+        return toggleSettings(!settingsOpen);
       case 'edit':
-        return editor(task.card);
+        tab = 'editor';
+        await refresh();
+        toggleSettings(true);
+        $('task-form').elements.assistance.focus();
+        return;
       case 'genre':
-        return editor({ ...task.card, genre: v });
+        return changeGenre(v);
       case 'import':
         return manual();
       case 'anchors':
@@ -364,6 +530,7 @@ const Writer = (() => {
         render();
         break;
       case 'tab':
+        if (tab === v) return;
         tab = v;
         await refresh();
         break;
@@ -390,11 +557,20 @@ const Writer = (() => {
   document.addEventListener('change', (e) => {
     if (e.target.id === 'writing-task')
       run(async () => {
-        task = data.tasks.find((x) => x.id === e.target.value);
-        purpose = 'draft';
-        tab = 'sources';
-        await refresh();
+        const id = e.target.value;
+        e.target.value = task?.id || '';
+        await leave();
+        const previous = { task, purpose, tab };
+        try {
+          task = data.tasks.find((x) => x.id === id);
+          purpose = 'draft';
+          tab = 'editor';
+          await refresh();
+        } catch (err) {
+          ({ task, purpose, tab } = previous);
+          throw err;
+        }
       });
   });
-  return { load, dashboard, handle };
+  return { load, dashboard, handle, leave, unsaved: () => changed || !!saving };
 })();

@@ -20,7 +20,12 @@ function card(data: Fields) {
     facts: string(data.facts, '', 5000),
     constraints: string(data.constraints, '', 3000),
     references: string(data.references),
-    assistance: choice(data.assistance ?? 'offline', ['offline', 'extract', 'draft', 'both'] as const),
+    assistance: choice(data.assistance ?? 'offline', [
+      'offline',
+      'extract',
+      'draft',
+      'both',
+    ] as const),
   };
 }
 export type Card = ReturnType<typeof card>;
@@ -28,23 +33,57 @@ export type Task = { id: string; revision: number; card: Card };
 type Saved = { id: string; revision: number; card: string };
 const decode = (v: Saved): Task => ({ ...v, card: JSON.parse(v.card) });
 export const task = (db: DatabaseSync, id: string) =>
-  decode(one<Saved>(db, 'SELECT * FROM writing_tasks WHERE id=? ORDER BY revision DESC LIMIT 1', id));
+  decode(
+    one<Saved>(db, 'SELECT * FROM writing_tasks WHERE id=? ORDER BY revision DESC LIMIT 1', id),
+  );
 export function tasks(db: DatabaseSync) {
   return rows<Saved>(
     db,
-    `SELECT * FROM writing_tasks w WHERE revision=(SELECT MAX(revision) FROM writing_tasks WHERE id=w.id) ORDER BY rowid DESC`,
+    `SELECT w.* FROM writing_tasks w LEFT JOIN writing_drafts d ON d.task_id=w.id
+    WHERE w.revision=(SELECT MAX(revision) FROM writing_tasks WHERE id=w.id)
+    ORDER BY max(w.saved,coalesce(d.updated,'')) DESC,w.rowid DESC`,
   ).map(decode);
 }
+function appendCard(db: DatabaseSync, data: Fields, reuse: boolean) {
+  const id = string(data.id) || randomUUID();
+  const current = data.id ? task(db, id) : null;
+  ensure(!current || data.revision === current.revision, '写作设置已更新，请先导出正文再刷新');
+  const json = JSON.stringify(card(data));
+  if (reuse && current && JSON.stringify(current.card) === json) return current;
+  db.prepare('INSERT INTO writing_tasks(id,revision,card) VALUES(?,?,?)').run(
+    id,
+    (current?.revision ?? 0) + 1,
+    json,
+  );
+  return task(db, id);
+}
 export function saveTask(db: DatabaseSync, data: Fields) {
+  return transaction(db, () => appendCard(db, data, false));
+}
+
+export function readDraft(db: DatabaseSync, id: string) {
+  const current = task(db, id);
+  const draft = db.prepare('SELECT body,edit FROM writing_drafts WHERE task_id=?').get(id);
+  return { ...current, body: draft?.body ?? '', edit: draft?.edit ?? 0 };
+}
+
+export function saveDraft(db: DatabaseSync, data: Fields) {
   return transaction(db, () => {
-    const id = string(data.id) || randomUUID();
-    const revision = data.id ? task(db, id).revision : 0;
-    ensure(!revision || data.revision === revision, '任务已更新，请刷新后重试');
-    db.prepare('INSERT INTO writing_tasks(id,revision,card) VALUES(?,?,?)').run(
-      id,
-      revision + 1,
-      JSON.stringify(card(data)),
+    const { body } = data;
+    ensure(
+      typeof body === 'string' && !body.includes('\0') && body.length <= 2000000,
+      '草稿正文无效或超过 200 万个 UTF-16 单位',
     );
-    return task(db, id);
+    const current = appendCard(db, data, true);
+    const edit =
+      db.prepare('SELECT edit FROM writing_drafts WHERE task_id=?').get(current.id)?.edit ?? 0;
+    ensure(data.edit === edit, '草稿已在其他页面修改，请先导出正文再刷新');
+    const next = Number(edit) + 1;
+    db.prepare(
+      `INSERT INTO writing_drafts(task_id,revision,edit,body) VALUES(?,?,?,?)
+      ON CONFLICT(task_id) DO UPDATE SET revision=excluded.revision, edit=excluded.edit,
+      updated=excluded.updated, body=excluded.body`,
+    ).run(current.id, current.revision, next, body);
+    return { ...current, edit: next };
   });
 }

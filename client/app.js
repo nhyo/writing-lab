@@ -81,6 +81,7 @@ async function run(work) {
   } catch (err) {
     message(err.message);
   } finally {
+    if ($('task-form')) $('task-form').inert = false;
     busy = false;
   }
 }
@@ -105,7 +106,7 @@ modal.oninput = (e) => {
   if (e.target.closest('form:not(#delete-user)')) dirty = true;
 };
 window.onbeforeunload = (e) => {
-  if (dirty) {
+  if (dirty || (!document.body.inert && Writer.unsaved())) {
     e.preventDefault();
     e.returnValue = '';
   }
@@ -454,6 +455,9 @@ document.addEventListener('click', (e) => {
   const { act, nav, value: v } = b.dataset;
   if (!act && !nav) return;
   run(async () => {
+    if ($('task-form') && !modal.open && !['write-download','write-toggle','write-save'].includes(act)) {
+      await Writer.leave(['write-import','write-anchors'].includes(act) || (act === 'write-tab' && v !== 'editor'));
+    }
     if (nav) {
       $('notice').textContent = '';
       page = nav;
@@ -618,7 +622,7 @@ async function confirmIdentityDeletion() {
     <div class="note deletion-counts">
       <span>文章 <strong>${info.articles}</strong></span><span>历史稿 <strong>${info.drafts}</strong></span>
       <span>所有版本 <strong>${info.versions}</strong></span><span>文库原件 <strong>${info.files}</strong></span>
-      <span>个人素材 <strong>${info.materials}</strong></span><span>写作任务 <strong>${info.tasks}</strong></span>
+      <span>个人素材 <strong>${info.materials}</strong></span><span>写作草稿 <strong>${info.tasks}</strong></span>
       <span>旧实验 <strong>${info.experiments}</strong></span>
     </div>
     <p>个人模型设置与密钥、风格档案、偏好、检测记录和写作历史也将一并删除。其他用户、共享模型、文库外的原文件和备份会保留。</p>

@@ -68,6 +68,16 @@ test('本机身份隔离文库、风格、素材、历史和原件，切换后�
   await call(a, 'materials', { statement: '甲的素材', verification: 'verified' });
   await call(a, 'experiments', { version: 1, data: { textA: '实验甲', meta: '甲的实验' } });
   const task = await call(a, 'writing/tasks', { topic: '仅甲可见', assistance: 'draft' });
+  const draftPath = 'writing/' + task.id + '/draft';
+  const blank = await call(a, draftPath);
+  assert.equal(blank.body, '');
+  const update = { ...task.card, id: task.id, revision: 1, edit: 0, body: '  甲的手写草稿\n' };
+  const saved = await call(a, 'writing/drafts', update);
+  assert.equal(saved.revision, 1);
+  assert.equal(saved.edit, 1);
+  await call(otherA, 'writing/drafts', { ...update, topic: '过期修改', body: '' }, 400);
+  assert.deepEqual(await call(a, draftPath), { ...saved, body: update.body });
+  assert.doesNotMatch(JSON.stringify(await call(a, 'writing')), /手写草稿/);
   const query = { task: task.id, revision: 1 };
   const out = await call(a, 'writing/import', { ...query, body: '甲的历史稿。' });
   const preview = await call(a, 'writing/preview', { ...query, keys: [], purpose: 'draft' });
@@ -85,6 +95,8 @@ test('本机身份隔离文库、风格、素材、历史和原件，切换后�
   for (const key of ['documents', 'profiles', 'materials', 'experiments'])
     assert.deepEqual(empty[key], []);
   assert.deepEqual((await call(b, 'writing')).tasks, []);
+  await call(b, draftPath, undefined, 400);
+  await call(b, 'writing/drafts', update, 400);
   assert.deepEqual(await call(b, 'search?q=' + encodeURIComponent('图书馆')), []);
   assert.deepEqual(await call(b, 'writing/' + task.id + '/history'), []);
   await call(b, 'writing/import', { ...query, body: '越界' }, 400);

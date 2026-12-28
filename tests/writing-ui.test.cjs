@@ -9,6 +9,63 @@ const { Documents } = require('../dist/services/documents');
 const { Materials } = require('../dist/services/materials');
 const { styleView, styleChange } = require('../dist/services/style');
 
+test('手写草稿 · 离开前保存，失败保留输入，跨标签页冲突可导出', async (t) => {
+  const dir = fs.mkdtempSync(path.resolve('private/draft-ui-'));
+  const app = buildApp(dir);
+  const browser = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' },
+  );
+  t.after(async () => {
+    await browser.close();
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const url = await app.listen({ port: 0, host: '127.0.0.1' });
+  async function open() {
+    const page = await browser.newPage({ viewport: { width: 320, height: 780 } });
+    page.setDefaultTimeout(5000);
+    await page.goto(url);
+    await page.getByRole('button', { name: '写作台', exact: true }).click();
+    await page.locator('#draft-body').waitFor();
+    return page;
+  }
+  const a = await open();
+  const body = a.locator('#draft-body');
+  assert.equal(await a.locator('.draft-settings').isVisible(), false);
+  assert.equal(await a.evaluate(() => document.documentElement.scrollWidth), 320);
+  await a.route(
+    '**/api/writing/drafts',
+    (r) =>
+      r.fulfill({
+        status: 400,
+        json: { error: '模拟写入失败' },
+      }),
+    { times: 1 },
+  );
+  await body.fill('第一行');
+  await a.getByText('我的文章', { exact: true }).click();
+  await a.locator('#draft-status.save-error').waitFor();
+  assert.equal(await body.inputValue(), '第一行');
+  await a.getByText('我的文章', { exact: true }).click();
+  await body.waitFor({ state: 'hidden' });
+  await a.getByText('写作台', { exact: true }).click();
+  assert.equal(await body.inputValue(), '第一行');
+  const b = await open();
+  await body.fill('甲页面先保存');
+  await body.press('Control+s');
+  await a.locator('#draft-status').getByText('已保存到本机').waitFor();
+  await b.locator('#draft-body').fill('乙页面另有内容');
+  await b.getByText('保存草稿', { exact: true }).click();
+  await b.locator('#draft-status.save-error').waitFor();
+  const downloading = b.waitForEvent('download');
+  await b.getByText('导出 TXT').click();
+  const download = await downloading;
+  assert.equal(fs.readFileSync(await download.path(), 'utf8'), '乙页面另有内容');
+  await a.reload();
+  await a.getByText('写作台', { exact: true }).click();
+  assert.equal(await body.inputValue(), '甲页面先保存');
+});
+
 test('提取规则 · 无同体裁样本时先选体裁，保存后原地显示该体裁原句', async (t) => {
   const dir = fs.mkdtempSync(path.resolve('private/genre-ui-'));
   const docs = new Documents(openStore(dir));
@@ -28,14 +85,14 @@ test('提取规则 · 无同体裁样本时先选体裁，保存后原地显示�
   const page = await browser.newPage({ viewport: { width: 375, height: 812 } });
   page.setDefaultTimeout(5000);
   const click = (name) => page.getByRole('button', { name, exact: true }).click();
-  const genre = page.locator('#task-form input[name=genre]');
+  const genre = page.locator('input[name=genre]');
   await page.goto(await app.listen({ port: 0, host: '127.0.0.1' }));
   await click('写作台');
-  await click('＋ 新建任务');
+  await click('＋ 新建草稿');
   await page.locator('#task-form input[name=topic]').fill('记录与核对');
   assert.equal(await genre.inputValue(), '技术随笔');
   assert.equal(await page.locator('#writing-genres option').count(), 2);
-  await click('保存任务');
+  await click('来源与预览');
   await click('提取规则');
   const empty = page.getByText('「技术随笔」暂无可提取的原句');
   await empty.waitFor();
@@ -48,7 +105,7 @@ test('提取规则 · 无同体裁样本时先选体裁，保存后原地显示�
   await empty.waitFor();
   await click('待分类 · 1 篇 · 2 句');
   assert.equal(await genre.inputValue(), '待分类');
-  await click('保存任务');
+  await click('保存体裁');
   await page.getByText('原句 · 2').waitFor();
   assert.equal(await page.locator('[name=writing-source]:checked').count(), 0);
   assert.equal(await page.getByText('这次实验只测速度。').count(), 0);
@@ -159,11 +216,35 @@ test('Chrome 本机自检与撤回、模型授权、两稿对照和窄屏', asyn
     await modal.getByText('开始自检').waitFor();
     await click('关闭');
     await click('写作台');
-    await click('＋ 新建任务');
-    await field('topic').fill('校园地图开发手记');
-    await field('outline').fill('先介绍寻路需求。\n再说明验证过程。');
-    await field('assistance').selectOption('both');
-    await click('保存任务');
+    await click('＋ 新建草稿');
+    const draft = page.getByLabel('草稿正文');
+    assert.equal(await draft.evaluate((el) => document.activeElement === el), true);
+    const text = '\n这是私有草稿，从这里开始。\n\n不参与自动外发。  ';
+    await draft.fill(text);
+    await page.getByLabel('草稿标题').fill('校园地图开发手记');
+    await page.locator('#task-form [name=outline]').fill('先介绍寻路需求。\n再说明验证过程。');
+    await page.locator('#task-form [name=assistance]').selectOption('both');
+    await see('已保存到本机');
+    assert.ok((await draft.boundingBox()).height >= 360);
+    await shot('draft-desktop');
+    await click('收起设置');
+    assert.equal(await draft.inputValue(), text);
+    await page.reload();
+    await click('写作台');
+    assert.equal(await draft.inputValue(), text);
+    await click('＋ 新建草稿');
+    assert.equal(await draft.inputValue(), '');
+    await draft.fill('另一篇独立草稿。');
+    await click('保存草稿');
+    await page.selectOption('#writing-task', { label: '校园地图开发手记' });
+    await page.waitForFunction(() =>
+      document.getElementById('draft-body')?.value.includes('私有草稿'),
+    );
+    await page.setViewportSize({ width: 375, height: 812 });
+    await click('收起设置');
+    await shot('draft-mobile');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await click('来源与预览');
     await see('核对发送内容');
     await shot('writing-workbench');
     await click('核对发送内容');
@@ -186,6 +267,7 @@ test('Chrome 本机自检与撤回、模型授权、两稿对照和窄屏', asyn
       assert.equal(sent.length, i + 1);
     }
     assert.equal(JSON.stringify(sent).includes('合成测试'), false);
+    assert.equal(JSON.stringify(sent).includes('私有草稿'), false);
     await click('核对成稿');
     await see('与范例重合');
     await see('请核对 五组');
