@@ -6,8 +6,12 @@ const StyleLab = (() => {
     habits,
     found,
     used,
+    out,
+    asked = 0,
     tab = '统计概览';
-  const tabs = ['统计概览', '稳定特征', '规则与反例', '我的偏好', '来源与快照'];
+  const tabs = ['统计概览', '稳定特征', '规则与反例', '我的偏好', '来源与快照', '导出风格'];
+  // Passages the author has unticked, kept while the page stays open.
+  const skipped = new Set();
   const statuses = { candidate: '待确认', confirmed: '已确认', disabled: '已停用' };
   const verdicts = { support: '支持', counter: '反例', unknown: '证据不足' };
   const b = (act, label, v = '', cls = '') => button('style-' + act, label, v, cls);
@@ -61,6 +65,7 @@ const StyleLab = (() => {
   async function loadTab() {
     habits = view?.samples.length && tab === '稳定特征' ? await read({ habits: '1' }) : null;
     [found, used] = view && tab === '规则与反例' ? await Promise.all([read({ suggest: '1' }), read({ usage: '1' })]) : [];
+    if (view && tab === '导出风格') [found, out] = await Promise.all([read({ suggest: '1' }), outgoing()]);
   }
   function draw() {
     const top = heading(
@@ -83,12 +88,12 @@ const StyleLab = (() => {
         .join(
           '',
         )}</select>${tag(view.samples.length + ' 篇样本', 'good')}<small>${view.samples.reduce((n, s) => n + s.count, 0)} 句 · 共 ${view.members.length} 篇文章</small></div>
- <div class="row">${alternatives().length ? b('cross', '参考其他风格') : ''}${b('manage', '管理风格')}${b('snapshot', '保存快照', '', 'primary')}</div></section>
+ <div class="row">${alternatives().length ? b('cross', '参考其他风格') : ''}${b('manage', '管理风格')}${b('snapshot', '保存快照')}${tab === '导出风格' ? '' : b('tab', '导出风格', '导出风格', 'primary')}</div></section>
  ${view.profile.note || view.profile.archived ? `<p>${view.profile.archived ? tag('已归档', 'warn') + ' ' : ''}${esc(view.profile.note)}</p>` : ''}
  <div class="style-tabs">${tabs.map((t) => b('tab', t, t, t === tab ? 'chosen' : '')).join('')}</div>
  ${view.omitted ? `<div class="note">当前组合未使用 ${view.omitted} 篇可用文章。 ${b('reset', '恢复全部可用文章', '', 'link')}</div>` : ''}
  ${!view.samples.length ? `<div class="note">「${esc(view.profile.name)}」还没有有效样本。${alternatives().length ? '可手选参考其他风格，或继续记录偏好。' : '可加入中文文章，或继续记录偏好。'} ${b('add', '加入文章', '', 'link')}</div>` : ''}
- ${[overview, steady, rules, preferences, history][tabs.indexOf(tab)]()}`
+ ${[overview, steady, rules, preferences, history, sharing][tabs.indexOf(tab)]()}`
     );
   }
   function chart(data, group, other) {
@@ -290,12 +295,91 @@ const StyleLab = (() => {
         .join('') || '<p>还没有生效的写作要求。</p>'
     );
   }
+  const genrePicker = (label) =>
+    `<label class="preview-genre">${label}<select id="style-genre">${[['', '未指定'], ...activeGenres(genre).map((g) => [g.id, g.name])].map(([key, name]) => `<option value="${esc(key)}" ${key === genre ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>`;
+  const outgoing = () => read({ export: '1', skip: [...skipped] });
+  const kinds = { prompt: '润色提示词', archive: '风格档案' };
+  let kind = 'prompt';
+  const ticked = () => out.passages.filter((x) => x.chosen).length;
+  const tally = () => `已选 ${ticked()} / ${out.passages.length} 段`;
+  function sharing() {
+    if (!out) return '';
+    const waiting = view.rules.filter((r) => r.status === 'candidate' && r.counts.support);
+    const fresh = found.list.filter((x) => !x.rule);
+    const line = (text, note, actions) => `<div class="spread decision"><div>${esc(text)}<br><small>${note}</small></div><div class="row">${actions}</div></div>`;
+    return `<section class="card"><div class="spread"><h2>写法 · ${out.choices.length}</h2>${b('pref', '＋ 记录偏好')}</div>
+ ${out.choices.length ? '<p>以下写法会一起导出。</p>' : '<div class="note">还没有生效的写法，不会代你编写。可以确认下面的建议，或记录自己的偏好。</div>'}
+ ${out.choices.length ? choices(out.choices) : ''}
+ ${genrePicker('用于哪种体裁')}
+ ${
+   waiting.length + fresh.length
+     ? `<h3>待你确认 · ${waiting.length + fresh.length}</h3><p>来自你的文章和修改。确认后才会导出，也会用于写作台起草。</p>
+ ${waiting.map((r) => line(r.advice, `${esc(r.statement)} · ${summary(r)}`, b('reviews', '查看依据', r.rule_id, 'compact') + b('confirm', '确认', r.rule_id, 'compact') + b('edit', '改写', r.rule_id, 'compact'))).join('')}
+ ${fresh.map((x) => line(x.advice, `${esc(x.statement)} · ${summary(x)}`, b('found', '查看依据', x.id, 'compact') + b('adopt', '确认', x.id, 'compact') + b('rewrite', '改写', x.id, 'compact') + b('reject', '拒绝', x.id, 'compact'))).join('')}`
+     : ''
+ }</section>
+ <section class="card"><div class="spread"><h2>范例</h2><div class="row"><small id="passage-count">${tally()}</small>${b('passages', '全部选中', 'all', 'compact')}${b('passages', '全部取消', 'none', 'compact')}</div></div>
+ <p>从你的原稿中选取若干段落，默认全部选中。范例会原样发给你使用的工具，请取消不想分享的段落。文章标题不会导出。</p>
+ ${out.passages.map((x) => `<div class="passage"><label><input type="checkbox" data-passage="${esc(x.id)}" ${x.chosen ? 'checked' : ''}><span>${esc(x.text)}</span></label><small>《${esc(x.title)}》　${button('source', '定位原文', [x.document, x.version, x.segment].join(','), 'link')}</small></div>`).join('') || '<p>没有合适的段落。范例只取本人原稿中没有标为引用、没有排除句子的段落。</p>'}</section>
+ <section class="card"><div class="spread"><h2>预览</h2><div class="row">${Object.entries(kinds).map(([k, v]) => b('kind', v, k, 'compact' + (k === kind ? ' primary' : ''))).join('')}</div></div>
+ <p id="export-size">${sizing()}</p>
+ <textarea id="export-text" readonly rows="16" aria-label="导出内容">${esc(out[kind])}</textarea>
+ <div class="actions">${b('copy', '复制润色提示词', '', 'primary')}${b('download', '下载风格档案')}</div>
+ <p>复制后粘贴到 Codex，把「【粘贴正文】」换成你的原稿。这里不会自动发送任何内容。已复制或下载的内容不会随之后的修改更新。</p></section>`;
+  }
+  const sizing = () => (out[kind] ? `${kinds[kind]} · ${[...out[kind]].length} 字` : '还没有可以导出的内容，请先确认写法或选中范例。');
+  // Redraws only what follows from the ticks, so the page does not jump while the author reads.
+  function preview() {
+    if (!$('export-text')) return;
+    $('export-text').value = out[kind];
+    $('export-size').textContent = sizing();
+    $('passage-count').textContent = tally();
+    document.querySelectorAll('[data-passage]').forEach((el) => (el.checked = !skipped.has(el.dataset.passage)));
+    for (const act of ['copy', 'download']) document.querySelector(`[data-act=style-${act}]`).disabled = !out[kind];
+  }
+  async function retick() {
+    const turn = ++asked;
+    const next = await outgoing();
+    if (turn !== asked || !$('export-text')) return;
+    out = next;
+    preview();
+  }
+  // Copies exactly what is on screen, and only while it still matches the library.
+  async function take(which) {
+    const turn = ++asked;
+    const next = await outgoing();
+    if (turn !== asked) return;
+    const same = next.mark === out.mark;
+    if (!same || kind !== which) {
+      kind = which;
+      await refresh();
+      if (!same) return message('来源或写法已变化，预览已更新。请核对后再试');
+    }
+    const text = out[which];
+    if (!text) return message('还没有可以导出的内容');
+    if (which === 'prompt') {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        $('export-text').focus();
+        $('export-text').select();
+        return message('浏览器不允许自动复制，已选中全文，请按 Ctrl+C');
+      }
+      return message('已复制润色提示词');
+    }
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+    link.download = `写作风格-${view.profile.name.replace(/[\\/:*?"<>|]/g, '_')}.md`;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+    message('已下载风格档案');
+  }
   const scopeLabel = (p) => ({ global: '全局中文', genre: '体裁 · ' + p.label, style: '风格 · ' + p.label })[p.scope];
   const logLine = (p) =>
     `<p>${stamp(p.created)} · ${esc(scopeLabel(p))} · ${esc(p.topic)} · 第 ${p.revision} 版 · ${p.active ? '保存' : '撤销'}<br>${esc(p.advice)}　依据为“${esc(p.reason)}”</p>`;
   function preferences() {
     return `<section class="card"><div class="spread"><h2>当前采用的写法</h2>${b('trial', '试填本次要求')}</div><p>主题同名时，依次采用本次要求、风格偏好、体裁偏好、全局中文偏好和已确认的归纳。</p>
- <label class="preview-genre">假设草稿体裁<select id="style-genre">${[['', '未指定'], ...activeGenres(genre).map((g) => [g.id, g.name])].map(([key, name]) => `<option value="${esc(key)}" ${key === genre ? 'selected' : ''}>${esc(name)}</option>`).join('')}</select></label>${choices(view.choices)}</section>
+ ${genrePicker('假设草稿体裁')}${choices(view.choices)}</section>
  <section class="card"><div class="spread"><h2>独立偏好</h2>${b('pref', '＋ 记录偏好', '', 'primary')}</div><p>只记录你的选择，保留原有统计。相同范围和主题会追加一个版本。</p>
  ${view.current.map((p, i) => (p.active ? `<div class="decision spread"><div>${tag(scopeLabel(p))} ${esc(p.topic)} · ${esc(p.advice)}</div><div class="row">${b('pref', '修改', i, 'compact')}${b('withdraw', '撤销', i, 'compact')}</div></div>` : '')).join('')}
  <details><summary>选择记录 · ${view.preferences.length}</summary>${view.preferences.map(logLine).join('')}</details></section>`;
@@ -492,6 +576,16 @@ const StyleLab = (() => {
         await loadTab();
         render();
         break;
+      case 'kind':
+        kind = v;
+        return render();
+      case 'passages':
+        for (const x of out.passages) v === 'all' ? skipped.delete(x.id) : skipped.add(x.id);
+        return retick();
+      case 'copy':
+        return take('prompt');
+      case 'download':
+        return take('archive');
       case 'scene':
         return form('新建风格', input('name', '风格名称'), '创建风格', (data) => {
           tab = tabs[0];
@@ -705,6 +799,12 @@ const StyleLab = (() => {
     }
   }
   document.addEventListener('change', (e) => {
+    const { passage } = e.target.dataset;
+    if (passage) {
+      e.target.checked ? skipped.delete(passage) : skipped.add(passage);
+      // run() drops work while busy, and a dropped tick would leave the preview behind.
+      retick().catch((err) => message(err.message));
+    }
     if (e.target.id === 'style-profile')
       run(async () => {
         id = e.target.value;

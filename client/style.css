@@ -1511,3 +1511,29 @@ label[hidden] {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.passage {
+  padding: 12px 0;
+  border-top: 1px solid #e3ebe7;
+}
+.passage label {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0;
+  font-weight: 400;
+}
+.passage input {
+  flex-shrink: 0;
+  width: auto;
+  margin-top: 6px;
+}
+.passage span {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.passage > small {
+  display: block;
+  margin: 4px 0 0 28px;
+}

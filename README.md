@@ -4,7 +4,7 @@
 
 [项目需求 v0.4](./docs/PRD.md) · [可直接复制的润色提示词](./docs/PRD.md#润色提示词示例) · [本机文库](./docs/local-library.md) · [体验离线分析](./web/index.html)
 
-**当前进度**　已有文章分组、写法统计、规则、偏好和快照。风格导出尚未实现。现在可从「写作风格 → 我的偏好」手动复制写法，填入上面的提示词。现有写作台导出的是稿件。
+**当前进度**　已有文章分组、写法统计、规则、偏好和快照。在「写作风格 → 导出风格」可以核对写法和范例，复制润色提示词，或下载风格档案 Markdown。写作台导出的是稿件。
 
 ## 既有功能与技术文档
 
@@ -37,7 +37,7 @@ npm start
 
 ## 后续方向
 
-优先完成风格的预览、复制和 Markdown 导出。站内生成、模型对比和检测优化暂缓扩展。既有设计与实验可查阅[数据库设计](./docs/database-design.md)、[模型选型](./docs/native-writing-reuse.md)、[算法说明](./docs/guide.md)和[原稿修订实验](./experiments/first-study.md)。
+先用真实原稿试用风格导出，再决定如何管理其他作者的参考作品。站内生成、模型对比和检测优化暂缓扩展。既有设计与实验可查阅[数据库设计](./docs/database-design.md)、[模型选型](./docs/native-writing-reuse.md)、[算法说明](./docs/guide.md)和[原稿修订实验](./experiments/first-study.md)。
 
 ## 工作区
 

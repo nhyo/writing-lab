@@ -1,10 +1,14 @@
 # Writing Lab 架构与技术决策
 
-[需求 v0.3](PRD.md) · [数据库设计](database-design.md) · [第一阶段任务与进度](phase-1.md)
+[需求 v0.4](PRD.md) · [数据库设计](database-design.md) · [第一阶段任务与进度](phase-1.md)
 
 本文描述目标架构，实际交付情况见任务表。第一阶段只需要一台电脑、一个本机进程和一个 SQLite 文件。个人风格、偏好、事实与证据独立于模型保存。
 
-## 第七阶段扩展（开发中）
+## 风格导出
+
+[export.ts](../server/services/export.ts) 用当前有效的样本和写法拼出润色提示词与风格档案，不联网，不写数据库。界面每次改动勾选都由服务端重新生成。返回内容带有摘要，复制和下载前重新请求并比对，摘要不同就先更新预览。
+
+## 第七阶段扩展（已暂停，P04–P26 暂缓）
 
 已实现的部分：[resources.ts](../server/services/resources.ts) 读取并校验 `resources/zh` 中的语言资源，[protect.ts](../server/services/protect.ts) 计算保护区间，[tokens.ts](../server/services/tokens.ts) 分词并标词性，[style-replace.ts](../server/services/style-replace.ts) 据此给出建议和分析总览。锁定文字由 [draft-locks.ts](../server/services/draft-locks.ts) 保存，合并时由 [draft-merge.ts](../server/services/draft-merge.ts) 再次核对。以下为整体计划。
 
