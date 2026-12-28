@@ -1,0 +1,86 @@
+{
+  "dev": {
+    "digests": {
+      "authors": "0160287e3bb74d4edfd6ea02e29798411d95f8a20fd3f6f3579eb825878536b2",
+      "editors": "2872270699b82e7f3336dcaf73da930d824ddf8b2b6ac63541af1f8f1d889737",
+      "edits": "3ed7c3a9c4a206a5b24944a069f136824165cb70ebb21057d8b9670b3ca178ea"
+    },
+    "discovery": {
+      "3": {
+        "authors": 100,
+        "guessed": 21,
+        "precision": 0.38095238095238093,
+        "recall": 0.10126582278481013,
+        "falsePerBlank": 0.1
+      },
+      "6": {
+        "authors": 100,
+        "guessed": 11,
+        "precision": 0.7272727272727273,
+        "recall": 0.10126582278481013,
+        "falsePerBlank": 0
+      },
+      "12": {
+        "authors": 100,
+        "guessed": 11,
+        "precision": 0.7272727272727273,
+        "recall": 0.10126582278481013,
+        "falsePerBlank": 0
+      }
+    },
+    "learning": {
+      "authors": 80,
+      "guessed": 0,
+      "precision": null,
+      "recall": 0,
+      "falsePerBlank": 0
+    },
+    "kinds": {
+      "size": 30,
+      "missedFacts": 1,
+      "blockedWording": 10
+    }
+  },
+  "holdout": {
+    "digests": {
+      "authors": "5d8caaa711463c97e5b7f4a7549a69805021374c08bd8ce605be14df047dfbcc",
+      "editors": "44343cceaef3a12f55bc619118fde09a39b3f8a7c7c42443c2fd8e9161037cfe",
+      "edits": "c8449545555c920460bc60cb1a41f4feba984067e4d4883cc03da970882089e0"
+    },
+    "discovery": {
+      "3": {
+        "authors": 100,
+        "guessed": 22,
+        "precision": 0.18181818181818182,
+        "recall": 0.04938271604938271,
+        "falsePerBlank": 0.175
+      },
+      "6": {
+        "authors": 100,
+        "guessed": 11,
+        "precision": 0.36363636363636365,
+        "recall": 0.04938271604938271,
+        "falsePerBlank": 0.075
+      },
+      "12": {
+        "authors": 100,
+        "guessed": 6,
+        "precision": 0.6666666666666666,
+        "recall": 0.04938271604938271,
+        "falsePerBlank": 0
+      }
+    },
+    "learning": {
+      "authors": 80,
+      "guessed": 0,
+      "precision": null,
+      "recall": 0,
+      "falsePerBlank": 0
+    },
+    "kinds": {
+      "size": 30,
+      "missedFacts": 4,
+      "blockedWording": 10
+    }
+  }
+}
