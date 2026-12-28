@@ -17,6 +17,7 @@ import { compareVersions } from './services/changes';
 import { revisionView, reviseDraft } from './services/revisions';
 import { readDraft, saveDraft } from './services/tasks';
 import { mergeDraft } from './services/draft-merge';
+import { changeTrace, draftEdits, setRecording } from './services/traces';
 import { changeGenre, genreImpact, genres } from './services/genres';
 import { suggestions } from './services/suggestions';
 import { changeMembers, changeStyle, styleImpact } from './services/profiles';
@@ -148,6 +149,9 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
   route('GET', '/api/writing/:id/history', ({ writing }, req) => writing.history(id(req)));
   route('GET', '/api/writing/:id/draft', ({ db }, req) => readDraft(db, id(req)));
   route('POST', '/api/writing/drafts', ({ db }, req) => saveDraft(db, fields(req.body)));
+  route('GET', '/api/writing/:id/edits', ({ db }, req) => draftEdits(db, id(req)));
+  route('POST', '/api/writing/:id/edits', ({ db }, req) => changeTrace(db, id(req), fields(req.body)));
+  route('POST', '/api/writing/recording', ({ db }, req) => setRecording(db, fields(req.body)));
   route('POST', '/api/writing/merge', ({ db }, req) => mergeDraft(db, fields(req.body)));
   route('POST', '/api/writing/tasks', ({ writing }, req) => writing.save(fields(req.body)));
   route('POST', '/api/writing/options', ({ writing }, req) => writing.options(fields(req.body)));

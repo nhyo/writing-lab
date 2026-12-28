@@ -76,7 +76,25 @@ test('大编辑区 · 只发送选区、红绿审阅、部分合并和撤销、�
   assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 375);
   await p.locator('.accept-patch').check();
   await click('合并所选改动');
-  assert.equal(await body.inputValue(), original.slice(0, 4) + '风吹了进来。' + original.slice(4));
+  const merged = original.slice(0, 4) + '风吹了进来。' + original.slice(4);
+  assert.equal(await body.inputValue(), merged);
+  // 改动模型文字与自己的文字，只有前者进入记录。
+  await body.fill(merged.replace('风吹了进来', '有风进来').replace('亲手改过的', ''));
+  await click('我的修改');
+  const panel = p.locator('dialog[open]');
+  await panel.getByRole('heading', { name: /^本次修改 · [12] 处$/ }).waitFor();
+  assert.ok(await panel.getByLabel('记录我对模型文字的修改').isChecked());
+  assert.doesNotMatch(await panel.innerText(), /亲手改过/);
+  assert.equal(await p.evaluate(() => document.documentElement.scrollWidth), 375);
+  await click('整理本次修改');
+  await panel.getByText(/已整理 [12] 处/).waitFor();
+  if (process.env.LAB_SCREENSHOTS) await p.screenshot({ path: 'private/my-edits.png' });
+  await panel.getByLabel('记录我对模型文字的修改').uncheck();
+  await panel.getByText(/已整理 [12] 处/).waitFor();
+  assert.equal(await panel.getByRole('button', { name: '整理本次修改' }).count(), 0);
+  p.once('dialog', (d) => d.accept());
+  await click('删除这篇草稿的修改记录');
+  await panel.getByText('记录已关闭。').waitFor();
   assert.deepEqual(errors, []);
 });
 

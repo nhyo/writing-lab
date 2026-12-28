@@ -5,6 +5,7 @@ import { string, choice, ensure, one, rows, type Fields } from './common';
 import { required } from './decisions';
 import { pickGenre } from './genres';
 import { getStyle } from './profiles';
+import { tracePaste } from './traces';
 
 // Names are what the author saw when saving. Ids find the current genre and style after renames.
 type Kept = { genreId: string | null; style: string | null } | null;
@@ -105,6 +106,7 @@ export function saveDraft(db: DatabaseSync, data: Fields) {
     );
     const current = appendCard(db, data, true);
     const edit = writeBody(db, current, data.edit, body);
+    tracePaste(db, current.id, data.pasted);
     return { ...current, edit };
   });
 }

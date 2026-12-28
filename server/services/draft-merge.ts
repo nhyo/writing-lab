@@ -3,6 +3,7 @@ import { transaction } from '../db/connection';
 import { changes } from './changes';
 import { digest, ensure, one, rows, string, type Fields } from './common';
 import { readDraft, writeBody } from './tasks';
+import { traceMerge, traceUndo } from './traces';
 
 type Patch = { at: number; before: string; after: string };
 type RecordRow = { edit: number; patches: string; undone: number; created: string };
@@ -68,12 +69,9 @@ export function mergeDraft(db: DatabaseSync, data: Fields) {
         draft.id,
         draft.edit,
       );
-      const edit = writeBody(
-        db,
-        draft,
-        draft.edit,
-        apply(draft.body, JSON.parse(record.patches), true),
-      );
+      const restored = apply(draft.body, JSON.parse(record.patches), true);
+      const edit = writeBody(db, draft, draft.edit, restored);
+      traceUndo(db, draft.id, restored);
       db.prepare('UPDATE draft_merges SET undone=1 WHERE task_id=? AND edit=?').run(
         draft.id,
         draft.edit,
@@ -81,9 +79,9 @@ export function mergeDraft(db: DatabaseSync, data: Fields) {
       return { edit };
     }
     ensure(data.action === 'preview' || data.action === 'apply');
-    const source = one<{ id: string; body: string; settings: string }>(
+    const source = one<{ id: string; body: string; settings: string; purpose: string }>(
       db,
-      `SELECT v.id,v.body,r.settings FROM writing_runs r
+      `SELECT v.id,v.body,r.settings,r.purpose FROM writing_runs r
        JOIN document_versions first ON first.id=r.output
        JOIN documents d ON d.id=first.document_id
        JOIN document_versions v ON v.id=d.current_id
@@ -128,6 +126,8 @@ export function mergeDraft(db: DatabaseSync, data: Fields) {
       source.id,
       JSON.stringify(chosen),
     );
+    // Imported drafts may be the author's own writing, so their text is never taken for a model's.
+    traceMerge(db, draft.id, source.purpose === 'draft' ? source.id : null, draft.body, body, chosen);
     return { edit };
   });
 }

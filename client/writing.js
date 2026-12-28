@@ -54,7 +54,9 @@ const Writer = (() => {
     edit = 0,
     changed = false,
     timer,
-    saving;
+    saving,
+    // Pasted text is reported once, so it is never mistaken for the author's own rewording.
+    pasted = [];
   let settingsOpen = !matchMedia('(max-width: 820px)').matches;
   const count = (s) => {
     let size = 0;
@@ -141,7 +143,7 @@ const Writer = (() => {
     return `<form id="task-form" class="draft-workspace" autocomplete="off">
       <section class="card manuscript">
         <input aria-label="草稿标题" name="topic" placeholder="无标题草稿" value="${esc(c.topic)}" maxlength="500">
-        <div class="spread draft-assist"><div class="row">${b('assist', 'AI 辅写', '', 'compact')}<small>选中润色 · 光标续写</small></div>${b('log', '合并记录', '', 'compact link')}</div>
+        <div class="spread draft-assist"><div class="row">${b('assist', 'AI 辅写', '', 'compact')}<small>选中润色 · 光标续写</small></div><div class="row">${b('edits', '我的修改', '', 'compact link')}${b('log', '合并记录', '', 'compact link')}</div></div>
         <textarea id="draft-body" name="body" aria-label="草稿正文" placeholder="从这里开始写作…" maxlength="2000000">\n${esc(manuscript)}</textarea>
         <div class="spread draft-footer">
           <div class="row"><small id="draft-count">${count(manuscript)}</small><small role="status" id="draft-status">${edit ? '已保存到本机' : '自动保存到本机'}</small></div>
@@ -181,6 +183,7 @@ const Writer = (() => {
       throw Error('请检查写作设置');
     }
     const values = Object.fromEntries(new FormData(form));
+    const clips = pasted.slice(0, 200);
     statusText('保存中…');
     const saved = await api('writing/drafts', {
       ...values,
@@ -190,9 +193,11 @@ const Writer = (() => {
         '无标题草稿 · ' + (data.tasks.length + 1),
       length: Number(values.length),
       edit,
+      ...(clips.length ? { pasted: clips } : {}),
       ...(task ? { id: task.id, revision: task.revision } : {}),
     });
     edit = saved.edit;
+    pasted = pasted.slice(clips.length);
     task = { id: saved.id, revision: saved.revision, card: saved.card };
     manuscript = values.body;
     data.tasks = [task, ...data.tasks.filter((t) => t.id !== task.id)];
@@ -258,6 +263,11 @@ const Writer = (() => {
   }
   document.addEventListener('input', edited);
   document.addEventListener('compositionend', edited);
+  document.addEventListener('paste', (e) => {
+    if (e.target.id !== 'draft-body') return;
+    const text = e.clipboardData.getData('text/plain').replace(/\r\n?/g, '\n');
+    if (text.trim().length >= 4) pasted.push(text);
+  });
   document.addEventListener('submit', (e) => {
     if (e.target.id !== 'task-form') return;
     e.preventDefault();
@@ -548,6 +558,10 @@ const Writer = (() => {
       case 'log':
         if (!task) return message('暂无已合并的改动');
         return DraftMerge.log(taskInfo(), returnToEditor);
+      case 'edits':
+        if (!task) return message('保存草稿后可查看');
+        await flush();
+        return DraftMerge.edits(task.id);
       case 'merge':
         return DraftMerge.review(taskInfo(), v, returnToEditor);
       case 'new':

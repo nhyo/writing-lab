@@ -93,5 +93,56 @@ const DraftMerge = (() => {
           await done('已恢复合并前的正文');
         });
   }
-  return { review, log };
+  const kinds = {
+    fact: '可能涉及事实',
+    wording: '表达',
+    delete: '删除',
+    move: '移动',
+    format: '格式',
+    paste: '粘贴内容',
+    unknown: '差异较大',
+  };
+  const quiet = ['fact', 'move', 'format', 'paste', 'unknown'];
+  const listed = (edits) =>
+    edits
+      .map((e) => `<section class="patch">${tag(kinds[e.kind], quiet.includes(e.kind) ? '' : 'good')}${delta(e, e.left, e.right)}</section>`)
+      .join('') || '<p>模型文字没有改动。</p>';
+  // What the author changed in text that came from a model.
+  async function edits(id) {
+    const path = 'writing/' + id + '/edits';
+    const v = await api(path);
+    const kept = v.rounds.length || v.open;
+    panel(
+      '我的修改',
+      `<label class="check"><input type="checkbox" id="record-edits" ${v.record ? 'checked' : ''}> 记录我对模型文字的修改</label>
+      <p>只比较合并进正文的模型文字，不含你自己写的部分和导入的成稿。记录仅保存在本机，不会自动变成写作规则。关闭后，所有草稿都不再记录新的修改。</p>
+      ${v.open?.reviewed ? '<p>整理后没有新的改动。</p>' : v.open ? `<h3>本次修改 · ${v.open.edits.length} 处</h3>${listed(v.open.edits)}
+      <div class="actions"><button class="primary" id="finish-edits">整理本次修改</button></div><small>这篇改完后再整理。没有改动也可以整理，表示你接受模型的写法。</small>` : v.rounds.length ? '' : `<p>${v.record ? '这篇草稿还没有合并过模型文字。' : '记录已关闭。'}</p>`}
+      ${v.rounds
+        .map(
+          (r) => `<details><summary>${esc(new Date(r.created.replace(' ', 'T') + 'Z').toLocaleString('zh-CN'))} · 已整理 ${r.edits.length} 处</summary>${listed(r.edits)}</details>`,
+        )
+        .join('')}
+      ${kept ? '<div class="actions"><button class="link" id="clear-edits">删除这篇草稿的修改记录</button></div>' : ''}`,
+    );
+    $('record-edits').onchange = (e) =>
+      run(async () => {
+        await api('writing/recording', { record: e.target.checked });
+        await edits(id);
+      });
+    if ($('finish-edits'))
+      $('finish-edits').onclick = () =>
+        run(async () => {
+          await api(path, { action: 'finish', edit: v.edit });
+          await edits(id);
+        });
+    if ($('clear-edits'))
+      $('clear-edits').onclick = () =>
+        run(async () => {
+          if (!confirm('删除这篇草稿的全部修改记录？正文不受影响，记录无法恢复。')) return;
+          await api(path, { action: 'clear', confirm: true, edit: v.edit });
+          await edits(id);
+        });
+  }
+  return { review, log, edits };
 })();
