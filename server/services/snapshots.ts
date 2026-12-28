@@ -45,6 +45,7 @@ export function previous(db: DatabaseSync, p: Profile, all: Sample[], view: Deci
       db,
       view.versions.find((v) => v.rule_id === r.rule_id && v.revision === r.revision)!,
       samples,
+      p.id,
     ),
   );
   return { samples, rules, lost: snap.size - samples.length };

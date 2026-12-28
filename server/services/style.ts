@@ -8,6 +8,8 @@ import { createStyle, getStyle, memberStates } from './profiles';
 import { samplesFor } from './samples';
 import { describe, type Sample } from './statistics';
 import { baseline, enough } from './baseline';
+import { manuscripts, unassigned } from './learned';
+import { recent } from './votes';
 import { nearest, references } from './references';
 import { previous, restore, saveSnapshot, snapshots } from './snapshots';
 
@@ -131,7 +133,7 @@ export function styleView(db: DatabaseSync, data: Fields) {
   if (data.habits) return { ...habits(db, current, focus), token };
   if (data.suggest) {
     const drafts = comparable(db, current);
-    return { list: proposals(db, p, view, current, drafts), articles: current.length, drafts: drafts.length, limits: enough, token };
+    return { list: proposals(db, p, view, current, drafts), articles: current.length, drafts: drafts.length, limits: enough, edits: { count: manuscripts(db, p.id).length, unassigned: unassigned(db), ...recent }, token };
   }
   if (data.topic)
     return {

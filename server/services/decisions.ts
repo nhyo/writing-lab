@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { choice, ensure, rows, string, type Fields } from './common';
 import type { Sample } from './statistics';
+import { manuscripts, reviewEdits } from './learned';
 import { check } from './templates';
 import { getGenre } from './genres';
 
@@ -14,6 +15,8 @@ type Rule = {
   extracted: number;
   template: string | null;
   bound: number | null;
+  // The template of a rule that was learned from edits instead of articles.
+  learned: string | null;
   rule_id: string;
   method: 'manual' | 'question';
   revision: number;
@@ -49,7 +52,8 @@ export function history(db: DatabaseSync, p: Profile) {
   const versions = rows<Rule>(
     db,
     `SELECT v.*,r.method,EXISTS(SELECT 1 FROM extracted_rules e WHERE e.rule_id=r.id) extracted,
-      t.template,t.bound FROM style_rules r JOIN style_rule_versions v ON v.rule_id=r.id LEFT JOIN rule_templates t ON t.rule_id=r.id
+      t.template,t.bound,l.template learned FROM style_rules r JOIN style_rule_versions v ON v.rule_id=r.id LEFT JOIN rule_templates t ON t.rule_id=r.id
+      LEFT JOIN rule_edits l ON l.rule_id=r.id
  WHERE r.profile_id=? ORDER BY v.rowid DESC`,
     p.id,
   );
@@ -123,7 +127,11 @@ export function preferenceByRef(db: DatabaseSync, ref: string) {
     | undefined;
 }
 
-export function judge(db: DatabaseSync, rule: Rule, samples: Sample[]) {
+export function judge(db: DatabaseSync, rule: Rule, samples: Sample[], style = '') {
+  if (rule.learned) {
+    const found = reviewEdits(manuscripts(db, style), rule.learned);
+    return { ...rule, ...found, active: rule.status === 'confirmed' && found.counts.support > 0 };
+  }
   const evidence = rows<Evidence>(
     db,
     'SELECT segment,verdict,reason FROM style_rule_evidence WHERE rule_id=? AND revision=? ORDER BY segment',
@@ -169,7 +177,7 @@ export function decisions(
   const { versions, preferences } = history(db, p);
   const rules = versions
     .filter((v, i) => versions.findIndex((x) => x.rule_id === v.rule_id) === i)
-    .map((v) => judge(db, v, samples));
+    .map((v) => judge(db, v, samples, p.id));
   const current = preferences.filter(
     (v, i) => preferences.findIndex((x) => x.topic === v.topic && x.scope === v.scope && x.target === v.target) === i,
   );
@@ -271,6 +279,7 @@ export function revise(db: DatabaseSync, p: Profile, samples: Sample[], view: De
   ensure(r, '找不到该风格的规则');
   const next = r.revision + 1;
   ensure(action === 'evidence');
+  ensure(!r.learned, '这条规则的依据来自你的修改，不能标注文章原句');
   const s = samples.find((s) => s.obs.some((x) => x.segment === data.segment));
   ensure(s, '请选择本档案中有效的原句');
   const segment = required(data.segment);

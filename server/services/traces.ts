@@ -9,7 +9,7 @@ import { readDraft } from './tasks';
 // Follows model text inside the manuscript, so that only the author's changes to it count as
 // feedback. Autosaves are not compared one by one: a comparison spans everything since the last
 // merge or review.
-type Range = [start: number, end: number, source: string];
+export type Range = [start: number, end: number, source: string];
 type Change = { start: number; end: number; size: number };
 type Trace = { body: string; ranges: Range[]; prior: Range[] | null; pasted: string[] };
 type RoundRow = { id: string; before: string; after: string; ranges: string; pasted: string; created: string };
@@ -63,13 +63,14 @@ function foreign(before: string, after: string, pasted: string[]) {
   }
   return spots;
 }
-function compare(before: string, after: string, ranges: Range[], pasted: string[]) {
+export function compare(before: string, after: string, ranges: Range[], pasted: string[]) {
   const { list, coarse } = hunks(before, after);
   const spots = foreign(before, after, pasted);
   const touched = list.filter((h) =>
     ranges.some(([a, b]) => (h.oldStart === h.oldEnd ? a < h.oldStart && h.oldStart < b : h.oldStart < b && h.oldEnd > a)),
   );
   const edits = touched.map((h: Hunk) => ({
+    at: [h.oldStart, h.oldEnd] as [number, number],
     before: before.slice(h.oldStart, h.oldEnd),
     after: after.slice(h.newStart, h.newEnd),
     left: before.slice(Math.max(0, h.oldStart - 24), h.oldStart).split('\n').pop()!,

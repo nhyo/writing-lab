@@ -6,13 +6,21 @@ const { chromium } = require('playwright-core');
 const { buildApp } = require('../dist/app');
 const { openStore } = require('../dist/db/connection');
 const { Documents } = require('../dist/services/documents');
+const { saveTask, saveDraft, readDraft } = require('../dist/services/tasks');
 const { join } = require('./fixtures/styles.cjs');
 
 test('H04–H06 稳定特征、自动发现与审核 · 逐篇数值、原句、改写确认、拒绝、合并、停用后重算和窄屏', async (t) => {
   const dir = fs.mkdtempSync(path.resolve('private/baseline-ui-'));
   const docs = new Documents(openStore(dir));
   const ids = [1, 2, 3, 4, 5].map((n) => docs.import({ title: '合成文章' + n, genre: '随笔', body: `为什么第${n}次还要核对？我们把记录重新看了一遍，又补上了缺少的部分。谁还记得第${n}次的结果？` }).id);
-  join(docs.db, '边做边写', ...ids);
+  const style = join(docs.db, '边做边写', ...ids);
+  // 三份稿件都去掉了模型文字里的破折号。
+  for (const n of [1, 2, 3]) {
+    const task = saveTask(docs.db, { topic: '合成草稿' + n, style });
+    const [before, after] = ['——', '，'].map((x) => `第${n}天雨停了${x}灯还亮着。大家慢慢走回了家。`);
+    saveDraft(docs.db, { ...task.card, id: task.id, revision: 1, body: after, edit: readDraft(docs.db, task.id).edit });
+    docs.db.prepare('INSERT INTO draft_rounds(id,task_id,before,after,ranges,pasted) VALUES(?,?,?,?,?,?)').run('r' + n, task.id, before, after, JSON.stringify([[0, before.length, 'x']]), '[]');
+  }
   docs.db.close();
   const app = buildApp(dir);
   const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
@@ -49,7 +57,13 @@ test('H04–H06 稳定特征、自动发现与审核 · 逐篇数值、原句、
   const found = page.locator('[data-found="closeQuestion:high"]');
   assert.match(await found.innerText(), /尚未与模型对比/);
   await page.locator('[data-found="openQuestion:high"]').getByRole('button', { name: '查看已有规则' }).waitFor();
+  const learned = page.locator('[data-found="edit/dash:low"]');
+  await learned.getByText('来自你的修改').waitFor();
   await shot('found-desktop');
+  await learned.getByRole('button', { name: '查看依据' }).click();
+  assert.equal(await page.locator('.patch del').first().innerText(), '——');
+  await shot('learned-detail');
+  await click('关闭');
   await found.getByRole('button', { name: '查看依据' }).click();
   await page.getByText('以提问结尾', { exact: false }).first().waitFor();
   assert.equal(await page.getByRole('button', { name: '标注原句' }).count(), 0);

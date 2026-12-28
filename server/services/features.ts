@@ -19,12 +19,12 @@ export type Feature = {
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
 const share = (s: Sample, list: Line[]) => (100 * list.length) / s.obs.length;
 // Words inside quotation marks belong to someone else.
-const spoken = (text: string) => text.replace(/“[^“”]*”|「[^「」]*」|『[^『』]*』|"[^"]*"/gu, '');
+export const spoken = (text: string) => text.replace(/“[^“”]*”|「[^「」]*」|『[^『』]*』|"[^"]*"/gu, '');
 const count = (text: string, re: RegExp) => spoken(text).match(re)?.length ?? 0;
 const units = (s: Sample) => sum(s.obs.map((o) => o.length));
 
 const particles = /[吗呢吧啊呀嘛啦哇呗哦](?=[^\p{L}\p{N}]|$)/gu;
-const formulas =
+export const formulas =
   /(?:^|[，。；：\s])(?:首先|其次|再次|最后|第[一二三四五]|其[一二三])[，、：]|综上所述|总而言之|总的来说|由此可见|值得一提的是|值得注意的是|众所周知|不可否认|与此同时|一方面|另一方面/gu;
 
 const mark = (key: string, name: string, re: RegExp, step: number): Feature => ({

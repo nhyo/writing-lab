@@ -50,7 +50,7 @@ const StyleLab = (() => {
   }
   async function loadTab() {
     habits = view?.samples.length && tab === '稳定特征' ? await read({ habits: '1' }) : null;
-    found = view?.samples.length && tab === '规则与反例' ? await read({ suggest: '1' }) : null;
+    found = view && tab === '规则与反例' ? await read({ suggest: '1' }) : null;
   }
   function draw() {
     const top = heading(
@@ -170,17 +170,21 @@ const StyleLab = (() => {
     `${r.counts.support} 支持 · ${r.counts.counter} 反例 · ${r.counts.unknown} 证据不足`;
   function discovered() {
     if (!found) return '';
-    const { list, articles, drafts, limits } = found;
+    const { list, articles, drafts, limits, edits } = found;
     const why =
       articles < limits.stable
         ? `至少需要 ${limits.stable} 篇文章，现有 ${articles} 篇。`
         : drafts < limits.reference
           ? `完整的无规则模型初稿现有 ${drafts} 份，满 ${limits.reference} 份后才能判断用词、标点和句长，目前只检查开头和结尾。`
           : `依据 ${articles} 篇文章，与 ${drafts} 份模型初稿对比。`;
-    return `<section class="card"><h2>自动发现 · ${list.length}</h2><p>${why}确认后才会用于起草。</p>
+    return `<section class="card"><h2>自动发现 · ${list.length}</h2><p><strong>文章。</strong>${why}<br><strong>修改。</strong>${
+      edits.count
+        ? `本风格有 ${edits.count} 份整理过修改的稿件，参考最近 ${edits.size} 份。同一种改法净得 ${edits.need} 票才会提出，每份最多一票。`
+        : '还没有用本风格起草并整理过修改的稿件。在写作台改完模型文字后，点「正文 → 我的修改 → 整理本次修改」。'
+    }${edits.unassigned ? `另有 ${edits.unassigned} 份稿件没有选择风格，不计入。可在写作设置中选择。` : ''}</p><p>确认后才会用于起草。</p>
  ${list
    .map(
-     (r) => `<div class="spread decision" data-found="${r.id}"><div><strong>${esc(r.statement)}</strong>　${tag(r.distinct ? '与模型初稿不同' : '每篇都这样，尚未与模型对比', r.distinct ? 'good' : '')} ${r.firm ? '' : tag('初步观察', 'warn')}${r.again ? tag('曾拒绝，依据已增加', 'warn') : ''}<br><small>建议　${esc(r.advice)}　·　${summary(r)}</small></div>
+     (r) => `<div class="spread decision" data-found="${r.id}"><div><strong>${esc(r.statement)}</strong>　${r.source === 'edit' ? tag('来自你的修改', 'good') : tag(r.distinct ? '与模型初稿不同' : '每篇都这样，尚未与模型对比', r.distinct ? 'good' : '')} ${r.firm ? '' : tag('初步观察', 'warn')}${r.again ? tag('曾拒绝，依据已增加', 'warn') : ''}<br><small>建议　${esc(r.advice)}　·　${summary(r)}</small></div>
  <div class="row">${b('found', '查看依据', r.id, 'compact')}${r.rule ? b('reviews', '查看已有规则', r.rule, 'compact') : b('adopt', '确认', r.id, 'compact') + b('rewrite', '改写', r.id, 'compact')}${b('reject', '拒绝', r.id, 'compact')}</div></div>`,
    )
    .join('') || '<p>暂时没有新的候选。</p>'}</section>`;
@@ -191,7 +195,7 @@ const StyleLab = (() => {
     const open = r.status !== 'disabled';
     return `<section class="card" data-rule="${r.rule_id}">
  <div class="spread"><h2>${esc(r.statement)}</h2><div class="row">${tag(r.topic)}${tag(r.active ? '已启用' : r.status === 'confirmed' ? '缺少支持，已退出' : statuses[r.status], r.active ? 'good' : 'warn')}${over ? tag('同主题的' + over.source + '优先', 'warn') : ''}</div></div>
- <p>${esc(r.advice)} · ${r.method === 'question' ? '首句字面检查' : r.template ? '自动发现，逐篇判断' : r.extracted ? '模型提取' : '作者归纳'} · 第 ${r.revision} 版</p>
+ <p>${esc(r.advice)} · ${r.method === 'question' ? '首句字面检查' : r.learned ? '从修改中归纳，每份稿件一票' : r.template ? '自动发现，逐篇判断' : r.extracted ? '模型提取' : '作者归纳'} · 第 ${r.revision} 版</p>
  <div class="row rule-counts">${Object.entries(verdicts)
    .map(([k, v]) => b('reviews', v + ' ' + r.counts[k], r.rule_id + ',' + k))
    .join('')}</div>
@@ -324,7 +328,7 @@ const StyleLab = (() => {
   // What the author saw. The server refuses the decision when the evidence is no longer the same.
   const sealed = (key) => ({ template: key, seal: found.list.find((x) => x.id === key)?.seal });
   function rewrite(heading, r, submit) {
-    const fixed = !('revision' in r) || r.method === 'question' || r.template;
+    const fixed = !('revision' in r) || r.method === 'question' || r.template || r.learned;
     form(
       heading,
       input('topic', '主题', r.topic) +
@@ -375,10 +379,13 @@ const StyleLab = (() => {
    .join('')}`,
     );
   }
+  const edited = (x) =>
+    x.pairs.slice(0, 12).map((e) => `<section class="patch">${DraftMerge.delta(e, e.left, e.right)}</section>`).join('') +
+    (x.pairs.length > 12 ? `<p>共 ${x.pairs.length} 处，列出前 12 处。</p>` : '');
   function reviews(r, k) {
     panel(
       r.statement,
-      `<p>${summary(r)}</p><p>同篇有人工复核时采用人工标注。多处判断不一致时暂计证据不足。</p>${
+      `<p>${summary(r)}</p><p>${r.learned || r.source === 'edit' ? '每份稿件最多一票。只看你对模型文字的表达修改，涉及事实、粘贴和整句增删的改动不计入。' : '同篇有人工复核时采用人工标注。多处判断不一致时暂计证据不足。'}</p>${
         r.reviews
           .filter((x) => !k || x.verdict === k)
           .map(
@@ -386,7 +393,8 @@ const StyleLab = (() => {
  <div class="spread"><h3>${esc(x.title)}</h3>${tag(verdicts[x.verdict], x.verdict === 'support' ? 'good' : 'warn')}</div>
  <p>${x.manual ? (r.extracted ? '证据标注' : '人工复核') : '本机检查'} · ${esc(x.reason)}</p>
  ${x.marks.map((m) => `<p>${button('source', verdicts[m.verdict] + ' · 定位原句', [x.id, x.version, m.segment].join(','), 'link')} ${esc(m.reason)} ${x.manual ? b('clear', '移除标注', r.rule_id + ',' + m.segment, 'compact') : ''}</p>`).join('')}
- ${!r.rule_id || (r.method === 'question' && !x.marks.length) ? '' : b('mark', '标注原句', r.rule_id + ',' + x.id, 'compact')}</div>`,
+ ${x.pairs ? edited(x) : ''}
+ ${!r.rule_id || x.pairs || (r.method === 'question' && !x.marks.length) ? '' : b('mark', '标注原句', r.rule_id + ',' + x.id, 'compact')}</div>`,
           )
           .join('') || '<p>该分类暂无文章。</p>'
       }`,

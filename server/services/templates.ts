@@ -72,3 +72,5 @@ export function check(id: string, bound: number, s: Sample) {
   return { verdict: kept ? ('support' as const) : ('counter' as const), reason, lines: shown ? f.hits(s).slice(0, 3) : [] };
 }
 export type Suggestion = ReturnType<typeof suggest>[number];
+// Templates that may also be learned from edits, limited to those the synthetic editors can test.
+export const learnable = ['link:low', 'link:high', 'formula:low', 'formula:high', 'dash:low', 'dash:high', 'self:high', 'self:low', 'closeQuestion:low', 'sentence:low'];

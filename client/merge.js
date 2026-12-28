@@ -144,5 +144,5 @@ const DraftMerge = (() => {
           await edits(id);
         });
   }
-  return { review, log, edits };
+  return { review, log, edits, delta };
 })();
