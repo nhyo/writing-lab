@@ -179,6 +179,7 @@ function render() {
   $('app').innerHTML =
     warning + { library: Shelf.render, profiles, materials, legacy, writing: Writer.dashboard }[page]();
   if (page === 'library') Shelf.ready();
+  if (page === 'writing') Writer.ready();
 }
 function profiles() {
   return StyleLab.render();

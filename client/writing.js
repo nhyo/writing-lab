@@ -315,7 +315,6 @@ const Writer = (() => {
     const allowed = ['both', purpose === 'draft' ? 'draft' : 'extract'].includes(
       task.card.assistance,
     );
-    const groups = purpose === 'draft' ? ['advice', 'fact', 'example'] : ['sentence'];
     const header = `<div class="spread section-head"><div class="row">${['draft', 'rules', 'facts'].map((k) => b('mode', modes[k], k, k === purpose ? 'primary' : '')).join('')}</div>
  ${tag(data.provider.name + ' · ' + data.provider.model + (data.provider.configured ? ' · 已配置' : ' · 未配置'), data.provider.configured ? 'good' : 'warn')}</div>`;
     const into =
@@ -323,26 +322,10 @@ const Writer = (() => {
         ? `<label class="rule-target">规则归入<select id="rule-target">${styleOptions(options.style, '请选择写作风格')}</select></label>`
         : '';
     if (purpose === 'rules' && !options.sources.length) return header + into + noRuleSources();
-    return `${header}${into}
- <p>${purpose === 'draft' ? '默认推荐适用的写法、相关事实和少量同体裁范例。其他体裁的范例需手动勾选，全部只供写法参考。' : '手选允许提取的完整原句。提取只发送以下选中原句，不发送任务要求。返回的候选需另行确认。'}${purpose === 'rules' ? '建议留出几篇文章不勾选，提取后用来检验规则是否同样成立。' : ''}</p>
+    return `${header}<section class="card source-guide"><h3>${guides[purpose].title}</h3><p>${guides[purpose].text}</p>
+ <ol>${guides[purpose].steps.map((s) => `<li>${s}</li>`).join('')}</ol><p>选择和取消都只在本机进行，不会改动文章、规则和素材。授权之前，什么都不会发送。</p>${into}</section>
  ${options.warnings.map((w) => `<div class="note">${esc(w)}</div>`).join('')}
- ${groups
-   .map((kind) => {
-     const list = options.sources.filter((s) => s.kind === kind);
-     return `<section class="card"><div class="spread"><h3>${kinds[kind]} · ${list.length}</h3>${list.length ? b('clear', '全部取消', kind, 'link') : ''}</div>
- ${
-   list
-     .map(
-       (
-         s,
-       ) => `<div class="writing-source"><label><input type="checkbox" name="writing-source" data-kind="${kind}" value="${esc(s.key)}" ${s.chosen ? 'checked' : ''}><span>${esc(s.text)}<small>${esc(s.reason)}</small></span></label>
- ${s.members ? '<div class="row">' + s.members.map((m) => button('source', title(m.document), [m.document, m.version].join(','), 'link')).join('') + '</div>' : s.document ? button('source', title(s.document), [s.document, s.version, s.segment].join(','), 'link') : tag(s.material ? '用户自述' : s.title)}</div>`,
-     )
-     .join('') ||
-   `<p>${kind === 'advice' ? '还没有适用的偏好或确认规则。' : kind === 'fact' ? '可在个人素材中核实事实，也可直接填写任务要求。' : '暂无符合本次用途的原句。'}</p>`
- }</section>`;
-   })
-   .join('')}
+ ${purpose === 'draft' ? ['advice', 'fact', 'example'].map(sourceGroup).join('') : articleGroup()}
  ${
    purpose === 'draft'
      ? `<details><summary>选词实验 · 可选</summary>
@@ -350,7 +333,128 @@ const Writer = (() => {
  <p>固定任务和来源，分别预览同一参数的两个值，到首稿盲评中对照。每次只发送一份请求。Flash 非思考模式仅支持温度实验。服务端内部采样过程无法直接核实。</p></details>`
      : ''
  }
- <div class="spread"><p>${allowed ? '预览在本机完成，最多 ' + data.maxInput + ' 个输入字符。' : '请在写作设置中选择允许的协助范围。'}</p>${allowed ? b('preview', '核对发送内容', '', 'primary') : b('edit', '设置协助范围')}</div>`;
+ <div class="source-bar"><div id="source-total" role="status"></div><div class="row"><span id="source-fit"></span>${allowed ? b('preview', '核对发送内容', '', 'primary') : b('edit', '设置协助范围')}</div></div>`;
+  }
+  const guides = {
+    draft: {
+      title: '这次起草，要给模型看哪些资料？',
+      text: '模型根据写作设置和下面选中的资料写一份初稿。已经按标题和提纲选好了推荐项，通常直接点「核对发送内容」即可。',
+      steps: ['选择资料', '核对发送内容', '授权并发送一次', '对比初稿，合并进正文'],
+    },
+    rules: {
+      title: '让模型从文章里找出你的写作习惯',
+      text: '模型阅读选中的文章，归纳可能的写作习惯。结果只是候选，由你在「写作风格」逐条确认后才会用于起草。没有选中的文章用来检验这些习惯是否同样成立，所以建议留出几篇。',
+      steps: ['选择文章', '核对发送内容', '授权并发送一次', '到「写作风格」确认候选'],
+    },
+    facts: {
+      title: '让模型从文章里找出可以引用的事实',
+      text: '模型阅读选中的文章，摘出时间、数量、经历等具体事实，存为待核实的素材。由你在「个人素材」核实后，起草时才能引用。',
+      steps: ['选择文章', '核对发送内容', '授权并发送一次', '到「个人素材」核实'],
+    },
+  };
+  const effects = {
+    advice: '选中的会作为写作要求发给模型。取消只影响这一次，规则和偏好本身不变。',
+    fact: '选中的可以写进这篇稿件。取消后，模型不会知道这件事。',
+    example: '选中的原句会发给模型，只用来模仿语气和句式。取消后不发送。标有“需手动勾选”的来自其他体裁。',
+  };
+  const all = (label = '全部选中') => (kind) => b('pick', label, kind, 'compact') + b('clear', '全部取消', kind, 'compact');
+  const box = (s, kind) =>
+    `<input type="checkbox" name="writing-source" data-kind="${kind}" value="${esc(s.key)}" ${s.chosen ? 'checked' : ''}>`;
+  function sourceGroup(kind) {
+    const list = options.sources.filter((s) => s.kind === kind);
+    return `<section class="card" data-group="${kind}"><div class="spread"><h3>${kinds[kind]} <small data-count="${kind}"></small></h3>${list.length ? `<div class="row">${all()(kind)}</div>` : ''}</div>
+ ${list.length ? `<p>${effects[kind]}</p>` : ''}
+ ${
+   list
+     .map(
+       (s) => `<div class="writing-source"><label>${box(s, kind)}<span>${esc(s.text)}<small>${esc(s.reason)}</small></span></label>
+ ${s.members ? '<div class="row">' + s.members.map((m) => button('source', title(m.document), [m.document, m.version].join(','), 'link')).join('') + '</div>' : s.document ? button('source', title(s.document), [s.document, s.version, s.segment].join(','), 'link') : tag(s.material ? '用户自述' : s.title)}</div>`,
+     )
+     .join('') ||
+   `<p>${kind === 'advice' ? '还没有适用的偏好或确认规则。' : kind === 'fact' ? '没有已核实的事实。可以在「个人素材」核实，或直接写进写作设置的“本次必要事实”。' : '暂无符合本次用途的原句。'}</p>`
+ }</section>`;
+  }
+  // Sentences are chosen by the article. Looking at single sentences is optional.
+  const articles = () => {
+    const list = new Map();
+    for (const s of options.sources) list.set(s.document, [...(list.get(s.document) ?? []), s]);
+    return [...list];
+  };
+  const extracted = (id) => state.documents.find((d) => d.id === id)?.material === 'done';
+  // Every third article stays out, so that both parts cover the whole list.
+  const kept = (list) => list.filter((_, i) => i % 3 !== 2);
+  function articleGroup() {
+    const list = articles();
+    if (!list.length)
+      return `<section class="card"><h3>没有可以提取的文章</h3><p>只能从已启用的中文个人原稿中提取。可以在「我的文章」导入，或检查来源和用途设置。</p></section>`;
+    const fresh = list.filter(([id]) => !extracted(id)).length;
+    const some = kept(list).length;
+    const quick =
+      purpose === 'rules'
+        ? list.length >= 3 ? b('pick-some', `推荐　选 ${some} 篇，留 ${list.length - some} 篇检验`, '', 'compact') : ''
+        : fresh && fresh < list.length ? b('pick-some', `只选没提取过的 ${fresh} 篇`, '', 'compact') : '';
+    return `<section class="card" data-group="sentence"><div class="spread"><h3>选择文章 <small data-count="sentence"></small></h3><div class="row">${quick}${all()('sentence')}</div></div>
+ ${list
+   .map(
+     ([id, lines]) => `<div class="source-article"><label><input type="checkbox" data-article="${esc(id)}"><span>${esc(lines[0].title)}<small data-lines="${esc(id)}"></small></span></label>
+ ${purpose === 'facts' ? tag(extracted(id) ? '已提取过' : '没提取过', extracted(id) ? '' : 'good') : ''}
+ <details><summary>查看句子</summary><p>${button('source', '打开文章', [id, lines[0].version].join(','), 'link')}　不想发送的句子可以单独取消。</p>
+ ${lines.map((s) => `<div class="writing-source"><label>${box(s, 'sentence')}<span>${esc(s.text)}</span></label></div>`).join('')}</details></div>`,
+   )
+   .join('')}</section>`;
+  }
+  const boxes = (kind) => [...document.querySelectorAll(`[name=writing-source]${kind ? `[data-kind="${kind}"]` : ''}`)];
+  const picked = () => new Set(boxes().filter((x) => x.checked).map((x) => x.value));
+  // The same count the server makes: the instructions, then each sentence in its JSON wrapper.
+  const weigh = (list) => options.overhead + list.reduce((n, s, i) => n + [...JSON.stringify({ slot: 'S' + (i + 1), text: s.text })].length + 1, 0);
+  const fits = (list) => weigh(list) <= data.maxInput && list.length <= 500;
+  function choose(test) {
+    const keys = new Set(options.sources.filter(test).map((s) => s.key));
+    for (const el of boxes()) el.checked = keys.has(el.value);
+    summarize();
+  }
+  function summarize() {
+    if (!$('source-total')) return;
+    const keys = picked();
+    const list = options.sources.filter((s) => keys.has(s.key));
+    const of = (kind) => list.filter((s) => s.kind === kind).length;
+    const go = document.querySelector('[data-act=write-preview]');
+    if (purpose === 'draft') {
+      for (const kind of ['advice', 'fact', 'example'])
+        document.querySelector(`[data-count="${kind}"]`).textContent = options.sources.some((s) => s.kind === kind) ? `已选 ${of(kind)} / ${options.sources.filter((s) => s.kind === kind).length}` : '';
+      const parts = [['写法', 'advice', '条'], ['事实', 'fact', '条'], ['范例', 'example', '句']].filter(([, k]) => of(k)).map(([n, k, u]) => `${of(k)} ${u}${n}`);
+      $('source-total').innerHTML = `<strong>将发送　写作设置${parts.length ? '，' + parts.join('，') : ''}</strong><small>${parts.length ? '' : '没有选择资料，模型只按写作设置起草。'}正文不会发送。</small>`;
+      return;
+    }
+    const groups = articles();
+    let whole = 0;
+    for (const [id, lines] of groups) {
+      const n = lines.filter((s) => keys.has(s.key)).length;
+      const el = [...document.querySelectorAll('[data-article]')].find((x) => x.dataset.article === id);
+      el.checked = n === lines.length;
+      el.indeterminate = n > 0 && n < lines.length;
+      whole += n > 0;
+      [...document.querySelectorAll('[data-lines]')].find((x) => x.dataset.lines === id).textContent =
+        n && n < lines.length ? `已选 ${n} / ${lines.length} 句` : `${lines.length} 句 · ${lines.reduce((t, s) => t + [...s.text].length, 0)} 字`;
+    }
+    if (!groups.length) {
+      $('source-total').textContent = '';
+      if (go) go.disabled = true;
+      return;
+    }
+    document.querySelector('[data-count=sentence]').textContent = `已选 ${whole} / ${groups.length} 篇`;
+    const ok = fits(list);
+    if (go) go.disabled = !list.length || !ok;
+    const rest = groups.length - whole;
+    const note = !list.length
+      ? '选中的文章会把原句发给模型。没有选中的留在本机。'
+      : !ok
+        ? '超出一次能发送的上限，请减少文章，分几次提取。'
+        : purpose === 'rules'
+          ? rest ? `留出 ${rest} 篇，用来检验提取的习惯是否成立。` : '全部文章都会参与提取，之后没有文章可以检验结果。建议留出几篇。'
+          : list.length > 60 ? '一次最多返回 30 条事实。句子较多，可能会漏掉一部分，建议分几次提取。' : '只发送选中的句子，不含文章标题、草稿和写作设置。';
+    $('source-total').innerHTML = `<strong>${list.length ? `${ok ? '将发送' : '已选'}　${whole} 篇文章的 ${list.length} 句` : '还没有选择文章'}</strong><small class="${list.length && !ok ? 'danger' : ''}">${note}${list.length ? `　约 ${weigh(list)} / ${data.maxInput} 字符` : ''}</small>`;
+    $('source-fit').innerHTML = list.length && !ok ? b('fit', '只保留放得下的', '', 'compact') : '';
   }
   const result = (r) => state.documents.find((d) => d.id === r.document_id);
   const stamp = (r) =>
@@ -514,7 +618,9 @@ const Writer = (() => {
     modal.close();
     tab = 'history';
     await refresh();
-    message(error?.message || result.summary);
+    // Point to where the result waits for the author.
+    const next = !error && { rules: ['profiles', '去确认候选'], facts: ['materials', '去核实素材'] }[purpose];
+    message(error?.message || result.summary, next ? ` <button type="button" data-nav="${next[0]}">${next[1]}</button>` : '');
     if (result?.output) await DraftMerge.review(taskInfo(), ticket, returnToEditor);
   }
   async function inspect(value, download) {
@@ -602,10 +708,26 @@ const Writer = (() => {
         tab = v;
         await refresh();
         break;
+      case 'pick':
       case 'clear':
-        for (const el of document.querySelectorAll('[name=writing-source]'))
-          if (el.dataset.kind === v) el.checked = false;
-        break;
+        for (const el of boxes(v)) el.checked = act === 'pick';
+        return summarize();
+      case 'pick-some': {
+        const list = articles();
+        const wanted = new Set((purpose === 'rules' ? kept(list) : list.filter(([id]) => !extracted(id))).map(([id]) => id));
+        return choose((s) => wanted.has(s.document));
+      }
+      case 'fit': {
+        // Whole articles first. A single article that is too long is cut at the limit.
+        const keys = picked();
+        let list = [];
+        for (const [, lines] of articles()) {
+          const next = [...list, ...lines.filter((s) => keys.has(s.key))];
+          if (fits(next)) list = next;
+        }
+        if (!list.length) for (const s of options.sources) if (keys.has(s.key) && fits([...list, s])) list.push(s);
+        return choose((s) => list.includes(s));
+      }
       case 'preview':
         return prepare();
       case 'reject':
@@ -623,6 +745,9 @@ const Writer = (() => {
     }
   }
   document.addEventListener('change', (e) => {
+    const { article } = e.target.dataset;
+    if (article) for (const el of e.target.closest('.source-article').querySelectorAll('[name=writing-source]')) el.checked = e.target.checked;
+    if (article || e.target.name === 'writing-source') summarize();
     if (e.target.id === 'rule-target')
       run(async () => {
         if (e.target.value !== '+') return chooseTarget(e.target.value);
@@ -647,5 +772,5 @@ const Writer = (() => {
         }
       });
   });
-  return { load, dashboard, handle, leave, unsaved: () => changed || !!saving };
+  return { load, dashboard, handle, ready: summarize, leave, unsaved: () => changed || !!saving };
 })();

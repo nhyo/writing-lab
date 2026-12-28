@@ -86,7 +86,7 @@ for (const [name, width, height] of [['桌面', 1280, 900], ['窄屏', 375, 812]
     await click('来源与预览');
     await click('提取规则');
     await page.selectOption('#rule-target', { label: '克制的叙述 · 2 篇' });
-    const line = page.locator('[name=writing-source]').first();
+    const line = page.locator('[data-article]').first();
     await line.check();
     await click('核对发送内容');
     await see('实际请求正文');

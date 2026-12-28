@@ -60,7 +60,8 @@ test('提取规则 · 直接选择或新建风格，空列表说明原因，草�
   await click('创建并选用');
   await see('风格里还没有文章');
   await page.selectOption('#rule-target', { label: '日常记录 · 1 篇' });
-  await see('原句 · 2');
+  await see('2 句 · ');
+  await page.locator('.source-article summary').click();
   assert.equal(await page.locator('[name=writing-source]:checked').count(), 0);
   await see('我先看了记录。');
   const [task] = await page.evaluate(async () => (await api('writing')).tasks);
@@ -320,4 +321,118 @@ test('来源与预览 · 行文节奏引用很多文章时，文字和勾选框�
   await row.locator('input').check();
   assert.equal(await row.locator('input').isChecked(), true);
   assert.equal(await row.locator('.row button').count(), 8);
+});
+
+test('来源与预览 · 按文章选择，全选、取消、超出上限和提取后的去向', async (t) => {
+  const dir = fs.mkdtempSync(path.resolve('private/pick-ui-'));
+  const docs = new Documents(openStore(dir));
+  const ids = [1, 2, 3, 4, 5, 6].map((n) => docs.import({ title: '记录' + n, genre: '随笔', body: `第${n}次整理时雨已经停了。大家把记录重新看了一遍。` }).id);
+  const profile = join(docs.db, '日常', ...ids);
+  const { saveTask } = require('../dist/services/tasks');
+  saveTask(docs.db, { topic: '整理', style: profile, assistance: 'both' });
+  const sent = [];
+  const app = buildApp(dir, {
+    configured: true,
+    name: '替身',
+    model: 'fixture',
+    async complete(req) {
+      sent.push(req);
+      const [first] = JSON.parse(req.messages[1].content);
+      return { content: JSON.stringify({ items: [{ statement: '整理了记录', owner: '本人', evidence: [{ slot: 'S1', quote: first.text }] }] }), model: 'fixture', usage: null };
+    },
+  });
+  const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
+  t.after(async () => {
+    await browser.close();
+    app.server.closeAllConnections();
+    await app.close();
+    docs.db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const click = (name) => page.getByRole('button', { name, exact: true }).first().click();
+  const total = page.locator('#source-total');
+  const send = page.locator('[data-act=write-preview]');
+  const checked = () => page.locator('[name=writing-source]:checked').count();
+  const shot = async (file) => {
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), page.viewportSize().width);
+    if (process.env.LAB_SCREENSHOTS) await page.screenshot({ path: path.join('private', file + '.png') });
+  };
+  await page.goto(await app.listen({ port: 0, host: '127.0.0.1' }));
+  await click('写作台');
+  await click('来源与预览');
+  // 起草：分组全选与取消，合计随之变化。
+  const examples = page.locator('[data-group=example]');
+  await examples.getByRole('button', { name: '全部选中' }).click();
+  await total.getByText('6 句范例').waitFor();
+  await shot('pick-draft');
+  await examples.getByRole('button', { name: '全部取消' }).click();
+  assert.doesNotMatch(await total.innerText(), /范例/);
+
+  // 提取素材：不展开句子也能整篇选择。
+  await click('提取素材');
+  await total.getByText('还没有选择文章').waitFor();
+  assert.equal(await send.isDisabled(), true);
+  assert.equal(await page.locator('.source-article .writing-source').first().isVisible(), false);
+  await click('全部选中');
+  await total.getByText('6 篇文章的 12 句').waitFor();
+  await shot('pick-facts');
+  await click('全部取消');
+  assert.equal(await checked(), 0);
+  const first = page.locator('.source-article').first();
+  await first.locator('[data-article]').check();
+  assert.equal(await checked(), 2);
+  await first.locator('summary').click();
+  await first.locator('[name=writing-source]').first().uncheck();
+  assert.equal(await first.locator('[data-article]').evaluate((e) => e.indeterminate), true);
+  await first.getByText('已选 1 / 2 句').waitFor();
+  await first.locator('[data-article]').check();
+
+  // 页面估算的字符数与服务端一致。
+  const [, size] = (await total.innerText()).match(/约 (\d+) \//);
+  await send.click();
+  await page.getByText(`输入 ${size} 字符`).waitFor();
+  await page.check('#permit-once');
+  await click('确认并发送一次');
+  await page.locator('#notice').getByRole('button', { name: '去核实素材' }).click();
+  await page.getByText('整理了记录').first().waitFor();
+  assert.equal(JSON.parse(sent[0].messages[1].content).length, 2);
+
+  // 提取过的有标记，可以只选其余文章。
+  await click('写作台');
+  await click('来源与预览');
+  await page.getByText('已提取过', { exact: true }).waitFor();
+  assert.equal(await page.getByText('已提取过', { exact: true }).count(), 1);
+  await click('只选没提取过的 5 篇');
+  await total.getByText('5 篇文章的 10 句').waitFor();
+
+  // 提取规则：推荐留出几篇，全选时提醒。
+  await click('提取规则');
+  await click('推荐　选 4 篇，留 2 篇检验');
+  await total.getByText('留出 2 篇').waitFor();
+  await click('全部选中');
+  await total.getByText('没有文章可以检验').waitFor();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await shot('pick-rules-mobile');
+
+  // 超出上限时不能发送，一键缩减到放得下。
+  await page.setViewportSize({ width: 1280, height: 900 });
+  for (const n of [7, 8]) docs.import({ title: '长文' + n, genre: '随笔', body: Array.from({ length: 150 }, (_, i) => `这是第${n}篇长文里的第${i}句话，写得稍微长一些，用来占满一次能够发送的字数上限，看看页面怎样提示。`).join('') });
+  await page.reload();
+  await click('写作台');
+  await click('来源与预览');
+  await click('提取素材');
+  await click('全部选中');
+  await total.getByText('超出一次能发送的上限').waitFor();
+  assert.equal(await send.isDisabled(), true);
+  await shot('pick-over');
+  await click('只保留放得下的');
+  assert.equal(await send.isDisabled(), false);
+  await total.getByText('7 篇文章').waitFor();
+  await send.click();
+  await page.getByText('实际请求正文').waitFor();
+  assert.deepEqual(errors, []);
 });

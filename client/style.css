@@ -1334,3 +1334,80 @@ label[hidden] {
 .rule-usage + .actions {
   margin-top: 14px;
 }
+
+.source-guide ol {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 26px;
+  margin: 14px 0;
+  padding: 0;
+  list-style-position: inside;
+  color: var(--green);
+  font-weight: 600;
+}
+.source-article {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  margin-top: 8px;
+  padding: 8px 0 0;
+  border-top: 1px solid var(--line);
+}
+.source-article > label {
+  display: flex;
+  flex: 1;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  cursor: pointer;
+}
+.source-article > label input {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  margin: 4px 0;
+}
+.source-article small {
+  display: block;
+  font-weight: 400;
+}
+.source-article details {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.source-article summary {
+  font-size: 14px;
+}
+.source-article details[open] {
+  flex: 0 0 100%;
+  box-sizing: border-box;
+  padding: 4px 0 8px 26px;
+}
+#source-fit:empty {
+  display: none;
+}
+.source-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  margin-top: 18px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 -4px 18px rgb(20 60 50 / 8%);
+}
+.source-bar small {
+  display: block;
+  margin-top: 3px;
+}
+.source-bar #source-total {
+  flex: 1 1 260px;
+}

@@ -132,7 +132,7 @@ for (const [name, width, height] of [['桌面', 1280, 900], ['窄屏', 375, 812]
     await click('来源与预览');
     await click('提取规则');
     await page.selectOption('#rule-target', { label: '边做边写 · 5 篇' });
-    await page.locator('[name=writing-source]').first().check();
+    await page.locator('[data-article]').first().check();
     await click('核对发送内容');
     await page.check('#permit-once');
     await click('确认并发送一次');

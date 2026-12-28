@@ -254,6 +254,7 @@ test('分类栏并列显示全部、未分类与各体裁，多个体裁自动�
   const tabs = page.locator('.shelf-tabs button');
   assert.deepEqual((await tabs.allInnerTexts()).map((x) => x.replace(/\s+/g, ' ')).sort(), ['全部文章 9', '未分类 1', ...names.map((n) => n + ' 1')].sort());
   await click('读书笔记 1');
+  await page.locator('#total').getByText('1 篇文章', { exact: true }).waitFor();
   assert.deepEqual(await page.locator('.entry .title').allInnerTexts(), ['文章3']);
   await page.fill('#query', '文章4');
   await page.getByText('没有符合条件的文章').waitFor();

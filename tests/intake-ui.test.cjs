@@ -46,7 +46,8 @@ test('H08 模型提取界面 · 留出提示、结果条数、检验后启用和
   await click('写作台');
   await click('来源与预览');
   await click('提取规则');
-  await page.getByText('建议留出几篇文章不勾选').waitFor();
+  await page.getByText('推荐　选 4 篇，留 1 篇检验').waitFor();
+  await page.locator('.source-article summary').first().click();
   for (const text of ['第1次整理时雨已经停了。', '谁还记得第1次的结果？']) await page.getByLabel(text).check();
   await click('核对发送内容');
   await page.check('#permit-once');

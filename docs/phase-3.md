@@ -42,7 +42,7 @@
 
 [请求构建](../server/services/manifest.ts) 限制为 500 项来源、16,000 个消息字符。字符数用于限制本机输入，服务商按实际 token 计量。起草输出上限按目标字数的两倍加 256，再限制到 1,024–8,192 token。提取上限为 4,096 token。超限要求用户减少材料，不自动删减。
 
-[调用流程](../server/services/writing.ts) 只接受服务端签发的单次预览编号和对应的用途。发送前从当前库重建请求并比较摘要。网络等待期间不持有数据库写事务。接收后再次重建，若版本或授权变化则拒绝写入结果。90 秒超时，无自动重试。相同来源及配置下已完成的提取会阻止重复提交。不同选句组合可能产生内容相近的候选，仍需审核。
+[调用流程](../server/services/writing.ts) 只接受服务端签发的单次预览编号和对应的用途。发送前从当前库重建请求并比较摘要。网络等待期间不持有数据库写事务。接收后再次重建，若版本或授权变化则拒绝写入结果。180 秒超时，无自动重试。相同来源及配置下已完成的提取会阻止重复提交。不同选句组合可能产生内容相近的候选，仍需审核。
 
 [模型适配器](../server/services/provider.ts) 通过[个人设置](local-library.md#可选的-deepseek-连接)选择官方或受信的兼容地址。连接测试与生成分别确认。协议核对依据为[首次调用](https://api-docs.deepseek.com/zh-cn/)、[对话接口](https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/)及[错误码](https://api-docs.deepseek.com/zh-cn/quick_start/error_codes/)。
 

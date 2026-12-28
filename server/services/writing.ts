@@ -7,7 +7,7 @@ import type { Documents } from './documents';
 import { readCard, saveTask, task, tasks, type Task } from './tasks';
 import { match, purposes, type Source } from './matching';
 import { DeepSeek, type Provider, type Result } from './provider';
-import { prepare, targetCard, maxInput, experiments, type Selection } from './manifest';
+import { overhead, prepare, targetCard, maxInput, experiments, type Selection } from './manifest';
 import { setLock } from './locks';
 import { getVersion } from './common';
 import { extract } from './extraction';
@@ -31,7 +31,8 @@ export class Writing {
   constructor(
     readonly docs: Documents,
     private provider: Provider = new DeepSeek(),
-    private timeout = 90000,
+    // A long list of findings takes a model well over a minute to write.
+    private timeout = 180000,
   ) {
     this.revisions = new ModelRevisions(docs, provider, timeout);
     this.db
@@ -68,6 +69,7 @@ export class Writing {
     return {
       ...match(this.docs, card, purpose),
       style: card.style,
+      overhead: overhead(purpose),
       members: card.style ? memberStates(this.db, card.style) : [],
     };
   }
