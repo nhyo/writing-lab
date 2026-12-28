@@ -4,7 +4,9 @@
 
 本文描述目标架构，实际交付情况见任务表。第一阶段只需要一台电脑、一个本机进程和一个 SQLite 文件。个人风格、偏好、事实与证据独立于模型保存。
 
-## 第七阶段扩展（计划中）
+## 第七阶段扩展（开发中）
+
+已实现的部分：[resources.ts](../server/services/resources.ts) 读取并校验 `resources/zh` 中的语言资源，[protect.ts](../server/services/protect.ts) 计算保护区间，[tokens.ts](../server/services/tokens.ts) 分词并标词性，[style-replace.ts](../server/services/style-replace.ts) 据此给出建议和分析总览。锁定文字由 [draft-locks.ts](../server/services/draft-locks.ts) 保存，合并时由 [draft-merge.ts](../server/services/draft-merge.ts) 再次核对。以下为整体计划。
 
 [第七阶段任务与验收](phase-7.md)将写作诊断分为四步。先按正文版本、个人授权和保护区间确定可分析内容，再从本地语言资源及个人证据生成建议。编辑决策层将每项分给本地处理、指定句子修订、作者追问或保留原文。最后由独立校验和现有差异合并流程决定哪些修改可以交给作者确认。
 

@@ -1,0 +1,55 @@
+{
+ "kind": "protection",
+ "label": "保护规则",
+ "language": "zh-CN",
+ "version": "1",
+ "source": "本项目自编",
+ "license": "随本项目代码，无第三方词库",
+ "data": {
+  "pairs": [
+   [
+    "“",
+    "”",
+    "quote"
+   ],
+   [
+    "‘",
+    "’",
+    "quote"
+   ],
+   [
+    "「",
+    "」",
+    "quote"
+   ],
+   [
+    "『",
+    "』",
+    "quote"
+   ],
+   [
+    "《",
+    "》",
+    "title"
+   ],
+   [
+    "〈",
+    "〉",
+    "title"
+   ]
+  ],
+  "labels": {
+   "quote": "引文",
+   "title": "书名或篇名",
+   "code": "代码",
+   "formula": "公式",
+   "link": "链接",
+   "email": "邮箱",
+   "citation": "引用编号",
+   "heading": "标题行",
+   "table": "表格",
+   "markup": "标记",
+   "lock": "你锁定的文字"
+  }
+ }
+}

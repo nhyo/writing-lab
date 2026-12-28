@@ -1090,7 +1090,7 @@ main:has(.draft-workspace) {
     display: none;
   }
   .draft-tool-list {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     gap: 6px;
   }
   .draft-tool-list button {
@@ -1461,4 +1461,53 @@ label[hidden] {
 #draft-check small {
   display: block;
   margin-top: 4px;
+}
+
+.scan {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 28px;
+  margin: 16px 0;
+}
+.scan div {
+  display: flex;
+  gap: 8px;
+}
+.scan dd {
+  margin: 0;
+  font-weight: 600;
+}
+.lead {
+  font-size: 18px;
+}
+.spots {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+}
+.spots li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+.spots li > button {
+  flex-shrink: 0;
+}
+.spots span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.spots small {
+  display: block;
+}
+.note.warn {
+  background: #fdf3e3;
+  color: #7a4b0c;
+}
+@media (max-width: 480px) {
+  .draft-tool-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }

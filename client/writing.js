@@ -154,6 +154,7 @@ const Writer = (() => {
         <div class="draft-tool-list">
           ${b('replace', '风格替换', '', 'compact')}
           ${b('find', '查找替换', '', 'compact')}
+          ${b('lock', '锁定所选', '', 'compact')}
           ${b('check', '本地检测', '', 'compact')}
         </div>
         <div id="draft-check" class="note" role="status" hidden></div>
@@ -725,6 +726,14 @@ const Writer = (() => {
         }
         const body = $('draft-body');
         return prepare({ start: body.selectionStart, end: body.selectionEnd, edit });
+      }
+      case 'lock': {
+        const body = $('draft-body');
+        const [start, end] = [body.selectionStart, body.selectionEnd];
+        if (start === end) return message('先在正文中选中要锁定的文字');
+        await flush(true);
+        const { total } = await api('writing/' + task.id + '/locks', { action: 'add', edit, start, end });
+        return message(`已锁定，正文中 ${total} 处受保护。可在「风格替换」中解除`);
       }
       case 'find':
       case 'replace':

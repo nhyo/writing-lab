@@ -4,9 +4,11 @@ import { changes } from './changes';
 import { digest, ensure, one, rows, string, type Fields } from './common';
 import { readDraft, writeBody } from './tasks';
 import { traceMerge, traceUndo } from './traces';
+import { draftLocks } from './draft-locks';
+import { index, locked } from './protect';
 import { replacements } from './style-replace';
 
-type Patch = { at: number; before: string; after: string };
+type Patch = { at: number; before: string; after: string; reason?: string; blocked?: boolean };
 type RecordRow = { edit: number; patches: string; undone: number; created: string };
 
 // Changes are expressed in coordinates of the untouched manuscript. Adjacent
@@ -90,12 +92,13 @@ export function mergeDraft(db: DatabaseSync, data: Fields) {
             append: false,
           }
         : fromRun(db, draft, data);
-    const { patches, source, append, coarse, local, scopeKey, summary } = proposal;
+    const { source, append, coarse, local, scopeKey, summary, report } = proposal;
+    const patches: Patch[] = proposal.patches;
     const token = digest(
       JSON.stringify([draft.id, draft.revision, draft.edit, source?.id, scopeKey, append, patches]),
     );
     if (data.action === 'preview')
-      return { token, patches, coarse, body: draft.body, local, append, summary };
+      return { token, patches, coarse, body: draft.body, local, append, summary, report };
     ensure(data.token === token, '正文或建议已变化，请重新查看差异。未修改正文。');
     const selected = data.selected;
     ensure(
@@ -107,6 +110,7 @@ export function mergeDraft(db: DatabaseSync, data: Fields) {
     );
     const accepted = new Set(selected);
     const chosen = patches.filter((_, i) => accepted.has(i));
+    ensure(!chosen.some((p) => p.blocked), '所选改动包含你锁定的文字，正文未改动');
     const body = apply(draft.body, chosen);
     ensure(body !== draft.body, '合并没有产生改动');
     const edit = writeBody(db, draft, draft.edit, body);
@@ -148,5 +152,8 @@ function fromRun(db: DatabaseSync, draft: ReturnType<typeof readDraft>, data: Fi
     (append && draft.body && !draft.body.endsWith('\n') ? '\n' : '') +
     source.body.replace(/\r\n?/g, '\n');
   const { patches, coarse } = differences(draft.body.slice(start, end), next, start);
-  return { source, patches, coarse, local: !!span, append, scopeKey: null, summary: undefined };
+  // Whatever produced the text, wording the author locked stays as it is.
+  const hit = index(locked(draft.body, draftLocks(db, draft.id).map((l) => l.text)));
+  for (const p of patches) if (hit(p.at, p.at + p.before.length)) p.blocked = true;
+  return { source, patches, coarse, local: !!span, append, scopeKey: null, summary: undefined, report: null };
 }

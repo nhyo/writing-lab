@@ -18,8 +18,8 @@ const DraftMerge = (() => {
     const kind = !p.before ? '新增' : !p.after ? '删除' : '替换';
     return `<section class="patch">
       <div class="spread"><strong>第 ${line} 行 · ${kind}</strong><div class="row">
-      <label><input type="radio" name="patch-${i}" checked>保留原文</label>
-      <label><input type="radio" name="patch-${i}" value="${i}" class="accept-patch">接受${kind}</label></div></div>
+      ${p.blocked ? '<small>含你锁定的文字，保留原文</small>' : `<label><input type="radio" name="patch-${i}" checked>保留原文</label>
+      <label><input type="radio" name="patch-${i}" value="${i}" class="accept-patch">接受${kind}</label>`}</div></div>
       ${delta(p, left, right)}</section>`;
   }
   async function review(info, runId, done, append = false) {
@@ -70,11 +70,55 @@ const DraftMerge = (() => {
       });
     target.scrollIntoView({ block: 'start' });
   }
+  // Closes the panel and selects the text, scrolling the editor to it.
+  function locate(at, end) {
+    const field = $('draft-body');
+    modal.close();
+    field.blur();
+    field.setSelectionRange(at, end);
+    field.focus();
+  }
+  const spot = (x, note = x.note) =>
+    `<li><button type="button" class="link" data-at="${x.at}" data-end="${x.end}">第 ${x.line} 行</button><span>${x.pre === undefined ? esc(x.text) : `${esc(x.pre)}<mark>${esc(x.text)}</mark>${esc(x.post)}`}${note ? `<small>${esc(note)}</small>` : ''}</span></li>`;
+  const listing = (x, open) => {
+    const more = x.total - x.items.length;
+    return `<details ${open ? 'open' : ''}><summary>${esc(x.label)} · ${x.total} 处</summary>${x.note ? `<p>${esc(x.note)}</p>` : ''}
+      <ul class="spots">${x.items.map((i) => spot(i)).join('')}</ul>${more > 0 ? `<small>另有 ${more} 处未列出。</small>` : ''}</details>`;
+  };
+  // What was looked at, what was left alone and why. It matters most when nothing is suggested.
+  function overview({ report: r, patches }, info, start, reload) {
+    const { counts: c } = r;
+    const n = patches.length;
+    const broken = r.resources.filter((x) => !x.ok);
+    const groups = r.groups.filter((g) => g.total);
+    const why = groups.filter((g) => g.key !== 'plain').map((g) => `${g.label} ${g.total} 处`);
+    panel('风格替换 · 分析结果', `<p class="lead"><strong>${n ? `找到 ${n} 处可以替换` : '没有需要替换的地方'}</strong></p>
+      <p>${n ? '逐处核对，由你决定是否替换。在你点「替换」之前，正文不会改动。' : c.positions ? `检查了 ${c.positions} 处写法：${esc(why.join('，'))}。正文未改动。` : '这篇里没有当前能检查的写法，不代表文章没有可改进之处。正文未改动。'}</p>
+      ${n ? '<div class="actions"><button type="button" class="primary" id="start-style">开始逐处核对</button></div>' : ''}
+      ${r.why ? `<div class="note">${esc(r.why)}</div>` : ''}
+      ${broken.map((x) => `<div class="note warn">「${esc(x.label)}」资源无法使用：${esc(x.problem)}。相关检查已停用，其他检查照常。</div>`).join('')}
+      ${r.unclosed.length ? `<div class="note warn"><strong>有 ${r.unclosed.length} 处标记没有配对，请核对</strong><ul class="spots">${r.unclosed.map((u) => spot(u)).join('')}</ul></div>` : ''}
+      <dl class="scan"><div><dt>段落</dt><dd>${c.paragraphs}</dd></div><div><dt>句子</dt><dd>${c.sentences}</dd></div><div><dt>有可检查写法的句子</dt><dd>${c.covered}</dd></div><div><dt>检查的位置</dt><dd>${c.positions}</dd></div></dl>
+      ${groups.map((g) => listing(g, !n && g.key !== 'plain' && g.total <= 5)).join('')}
+      <details ${r.locks.length ? 'open' : ''}><summary>你锁定的文字 · ${r.locks.length} 条</summary><p>在正文中选中文字，再点左侧「锁定所选」。相同的文字都会受保护，风格替换、查找替换和模型修改都不能改动它。你自己仍可直接编辑。</p>
+        <ul class="spots">${r.locks.map((l) => `<li><button type="button" class="link" data-unlock="${esc(l.id)}">解除</button><span>${esc(l.text)}<small>${l.total ? `正文中 ${l.total} 处` : '正文中已没有这段文字'}</small></span></li>`).join('')}</ul></details>
+      ${r.protections.filter((p) => p.kind !== 'lock').map((p) => listing({ ...p, label: '保护 · ' + p.label, note: '' })).join('')}
+      <details><summary>参考范围 · ${r.samples.length} 篇可用${r.excluded.length ? `，${r.excluded.length} 篇未用` : ''}</summary>
+        <p>${esc(r.scope || '未选择风格或体裁')}${r.typical ? `，典型句长 ${r.typical} 单位` : ''}</p>
+        <ul class="spots">${r.samples.map((s) => `<li><span>${esc(s.title)}</span></li>`).join('')}${r.excluded.map((s) => `<li><span>${esc(s.title)}<small>未使用：${esc(s.state)}</small></span></li>`).join('')}</ul></details>
+      <details><summary>语言资源</summary><ul class="spots">${r.resources.map((x) => `<li><span>${esc(x.label)}<small>${x.ok ? `第 ${esc(x.version)} 版 · ${esc(x.source)} · ${esc(x.license)}` : '已停用：' + esc(x.problem)}</small></span></li>`).join('')}</ul></details>`);
+    if (n) $('start-style').onclick = start;
+    $('panel').querySelectorAll('[data-at]').forEach((el) => (el.onclick = () => locate(Number(el.dataset.at), Number(el.dataset.end))));
+    $('panel').querySelectorAll('[data-unlock]').forEach((el) => (el.onclick = () => run(async () => {
+      await api('writing/' + info.task + '/locks', { action: 'remove', id: el.dataset.unlock });
+      await reload();
+    })));
+  }
   async function replace(info, saved, manual) {
     const base = { ...info, mode: 'style' };
     const heading = manual ? '查找替换' : '风格替换';
     let cursor = 0, skipped = 0, replaced = 0;
-    async function preview() {
+    async function preview(first = false) {
       const result = await request({ ...base, action: 'preview' });
       let index = result.patches.findIndex((p) => p.at >= cursor);
       function show() {
@@ -126,9 +170,10 @@ const DraftMerge = (() => {
         $('replace-style').onclick = () => accept(false);
         $('replace-rest').onclick = () => accept(true);
       }
+      if (first) return overview(result, info, show, () => preview(true));
       show();
     }
-    if (!manual) return preview();
+    if (!manual) return preview(true);
     const field = $('draft-body');
     const selection = field.value.slice(field.selectionStart, field.selectionEnd);
     panel(heading, `<label>查找<input id="find-text" maxlength="200"></label>

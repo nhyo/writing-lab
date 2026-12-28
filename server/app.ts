@@ -9,6 +9,7 @@ import { profiles } from './services/analysis';
 import { experiments, importLegacy } from './services/legacy';
 import { cleanFiles, pending, impact, remove } from './services/cleanup';
 import { review } from './services/review';
+import { setDraftLock } from './services/draft-locks';
 import type { Provider } from './services/provider';
 import { Identities, type Workspace } from './identities';
 import { pairsFor, startPair, finishPair } from './services/pairs';
@@ -152,6 +153,7 @@ export function buildApp(folder?: string, provider?: Provider, detector?: Detect
   route('GET', '/api/writing/:id/edits', ({ db }, req) => draftEdits(db, id(req)));
   route('POST', '/api/writing/:id/edits', ({ db }, req) => changeTrace(db, id(req), fields(req.body)));
   route('POST', '/api/writing/recording', ({ db }, req) => setRecording(db, fields(req.body)));
+  route('POST', '/api/writing/:id/locks', ({ db }, req) => setDraftLock(db, id(req), fields(req.body)));
   route('POST', '/api/writing/merge', ({ db }, req) => mergeDraft(db, fields(req.body)));
   route('POST', '/api/writing/tasks', ({ writing }, req) => writing.save(fields(req.body)));
   route('POST', '/api/writing/options', ({ writing }, req) => writing.options(fields(req.body)));
