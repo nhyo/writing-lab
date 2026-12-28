@@ -52,10 +52,10 @@ def logits(items, choices, batch=8):
     return out
 
 
-# The example in PaddleNLP's own documentation. The answer there is 指标解读.
+# A sanity check on a medical phrase. The expected answer is 指标解读.
 check = ["病情诊断", "治疗方案", "病因分析", "指标解读", "就医建议", "疾病表述", "后果表述", "注意事项", "功效作用", "医疗费用", "其他"]
 row = logits([("中性粒细胞比率偏低", "")], check)[0]
-print("官方示例", check[int(np.argmax(row))], round(float(1 / (1 + np.exp(-max(row)))), 3))
+print("医疗短句", check[int(np.argmax(row))], round(float(1 / (1 + np.exp(-max(row)))), 3))
 
 data = json.load(open(source, encoding="utf-8"))
 names = ["散文随笔", "技术笔记", "实验报告", "个人日记", "读书笔记", "观点评论", "学术论文", "项目总结", "申请文书", "书信邮件"]
