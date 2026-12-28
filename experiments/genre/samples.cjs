@@ -14,3 +14,6 @@ function read(file) {
 }
 exports.samples = () => read('samples.txt');
 exports.edges = () => read('edge-cases.txt');
+// 规则冻结之后才编写的样本，只用于最终核对。
+exports.fresh = () => read('fresh.txt');
+exports.holdout = () => read('holdout.txt');

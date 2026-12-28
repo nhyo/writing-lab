@@ -228,3 +228,69 @@ test('F04 体裁管理中新建、改名、归档前看影响并恢复', async (
   await click('体裁管理');
   await fits();
 });
+
+test('F06 未分类页一次点击确认，撤销、改选、新建和跳过，旧建议不覆盖新选择', async (t) => {
+  const { samples } = require('../experiments/genre/samples.cjs');
+  const text = (id) => samples().find((s) => s.id === id);
+  const { page, click, see, documents, fits, shot } = await open(t, {
+    seed: (docs) => {
+      for (const id of ['cam-lab', 'cam-tech', 'cam-letter', 'cam-project']) docs.import({ title: text(id).title, body: text(id).body });
+      docs.import({ title: '短句', body: '我偶尔觉得人生像一场实验。' });
+      docs.import({ title: '两可', body: '5 月 9 日\n\n今天在图书馆待了一天，把那本小说看到第八章。\n\n> 她把信折好，放回原处。\n\n看完有点难过。回来的路上买了草莓，吃完好多了。' });
+    },
+  });
+  const entry = (title) => page.locator('.entry', { hasText: title });
+  const doc = async (title) => (await documents()).find((d) => d.title === title);
+  const lab = text('cam-lab').title,
+    tech = text('cam-tech').title;
+  await click('未分类 6');
+  await entry(lab).getByRole('button', { name: '确认 · 实验报告' }).waitFor();
+  await entry('短句').getByText('依据不足').waitFor();
+  await entry('两可').getByText('多个体裁接近').waitFor();
+  await see('章节组合　实验目的');
+  assert.equal((await documents()).filter((d) => d.genre_id).length, 0);
+  await shot('suggestions');
+  await entry(lab).getByRole('button', { name: '确认 · 实验报告' }).click();
+  await see('未分类 5');
+  await entry(lab).waitFor({ state: 'detached' });
+  assert.equal((await doc(lab)).genre_basis, 'user');
+  await see('已改为「实验报告」');
+  assert.ok(await page.evaluate(() => !!document.activeElement.closest('.entry')));
+  await click('撤销');
+  await see('未分类 6');
+  // 快速双击只生效一次。
+  await entry(lab).getByRole('button', { name: '确认 · 实验报告' }).dblclick();
+  await see('未分类 5');
+  assert.equal((await doc(lab)).revision, 4);
+  // 另一页先选了别的体裁，本页的旧建议被拒绝。
+  const d = await doc(tech);
+  await page.evaluate((x) => api('classify', { items: [{ id: x.id, revision: x.revision, genreId: 'genre-essay' }] }), d);
+  await entry(tech).getByRole('button', { name: '确认 · 技术笔记' }).click();
+  await see('建议已更新');
+  assert.equal((await doc(tech)).genre, '散文随笔');
+  await see('未分类 4');
+  // 正文变化后旧建议失效，行内换成新建议。
+  const letter = await doc(text('cam-letter').title);
+  await page.evaluate(([x, body]) => api('documents/' + x.id, { action: 'edit', revision: x.revision, body }), [letter, text('map-lab').body]);
+  await entry(letter.title).getByRole('button', { name: '确认 · 书信邮件' }).click();
+  await see('建议已更新');
+  await entry(letter.title).getByRole('button', { name: '确认 · 实验报告' }).waitFor();
+  assert.equal((await doc(letter.title)).genre, '');
+  // 建议的体裁被归档。
+  await page.evaluate(() => api('genres', { action: 'archive', id: 'genre-lab', revision: 1 }));
+  await entry(letter.title).getByRole('button', { name: '确认 · 实验报告' }).click();
+  await see('已归档');
+  assert.equal((await doc(letter.title)).genre, '');
+  await entry(letter.title).getByRole('button', { name: '跳过' }).click();
+  await page.locator('.entry').last().getByText('已跳过').waitFor();
+  await page.getByLabel('《短句》的体裁').selectOption('+');
+  await page.fill('#new-genre [name=name]', '短札');
+  await click('创建并选用');
+  await see('《短句》已改为「短札」');
+  await click('全选这 3 篇');
+  await click('按建议确认 · 1');
+  await see('未分类 2');
+  await page.setViewportSize({ width: 375, height: 812 });
+  await fits();
+  await shot('suggestions-mobile');
+});

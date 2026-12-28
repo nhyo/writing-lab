@@ -1254,3 +1254,35 @@ label[hidden] {
     padding-right: 36px;
   }
 }
+
+.hint {
+  margin: 8px 0 12px;
+  padding: 10px 14px;
+  background: #f4f8f5;
+  border-radius: 10px;
+  font-size: 13px;
+}
+.hint .option {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-top: 8px;
+}
+.hint .option button {
+  flex: none;
+}
+.reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin-top: 6px;
+  color: var(--muted);
+}
+.reasons .against {
+  color: #8e581c;
+}
+@media (max-width: 480px) {
+  .hint .option {
+    display: block;
+  }
+}

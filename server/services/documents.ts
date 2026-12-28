@@ -21,6 +21,7 @@ import {
 } from './common';
 import { segment, refresh, eligible } from './analysis';
 import { getGenre, pickGenre } from './genres';
+import { checkSuggestion } from './suggestions';
 import { addMember, getStyle } from './profiles';
 
 const origins = ['original', 'ai', 'translated', 'excerpt', 'external', 'unknown'] as const;
@@ -151,6 +152,7 @@ export class Documents {
     this.db
       .prepare('UPDATE documents SET genre_id=?,genre_basis=?,genre_set=CURRENT_TIMESTAMP WHERE id=?')
       .run(genre, genre && basis, id);
+    this.db.prepare('DELETE FROM genre_suggestions WHERE document_id=?').run(id);
   }
   // Every row reports its own result, so one stale article never blocks or overwrites the others.
   // Leaving `genreId` out confirms the genre the article already has.
@@ -181,6 +183,7 @@ export class Documents {
     // A repeated click finds its own result and changes nothing.
     if (target === doc.genre_id && (!target || basis === doc.genre_basis))
       return { id: doc.id, ok: true as const, changed: false, revision: doc.revision, previous };
+    if (item.suggestion !== undefined) checkSuggestion(this.db, doc, item.suggestion, target);
     ensure(doc.revision === item.revision, `《${doc.title}》已在别处更新，未做修改`);
     if (target) {
       const genre = getGenre(this.db, target);

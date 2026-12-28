@@ -24,3 +24,7 @@ exports.score = (rows, labels) => {
     confusion,
   };
 };
+exports.print = (name, s) =>
+  console.log(
+    `${name} ${s.size} 篇　覆盖率 ${(s.coverage * 100).toFixed(1)}%　首选准确率 ${((s.precision ?? 0) * 100).toFixed(1)}%　总体命中 ${(s.accuracy * 100).toFixed(1)}%　前三命中 ${(s.top3 * 100).toFixed(1)}%　宏平均 F1 ${s.macroF1.toFixed(3)}`,
+  );

@@ -8,6 +8,10 @@ const Shelf = (() => {
     undo = null;
   // Only visible rows can be selected, so a batch never reaches an article hidden by a filter.
   const picked = new Set();
+  // Suggestions by article. Skipping lasts until the page is reloaded and saves nothing.
+  const hints = new Map(),
+    skipped = new Set();
+  let round = 0;
   const legacy = 'legacy';
   const filters = { query: '', genre: '', status: '' };
   const articles = () => state.documents.filter((d) => d.area === 'library');
@@ -53,7 +57,50 @@ const Shelf = (() => {
     const names = d.styles.map((id) => state.profiles.find((p) => p.id === id)?.name).filter(Boolean);
     return names.length > 2 ? `风格 · ${names[0]} 等 ${names.length} 个` : names.length ? '风格 · ' + names.join('、') : '＋ 加入风格';
   };
+  const reasons = (c) =>
+    c.evidence.map((e) => `<span ${e.against ? 'class="against"' : ''}>${esc(e.where)} · ${esc(e.kind)}　${esc(e.text)}</span>`).join('');
+  function hint(d) {
+    const h = hints.get(d.id);
+    if (!h || h.revision !== d.revision) return '<small>正在本机整理建议，可以先直接选择体裁。</small>';
+    const accept = (c, cls = '') => b('accept', '确认 · ' + c.name, [d.id, c.genreId].join(','), 'compact ' + cls);
+    const skip = skipped.has(d.id) ? tag('已跳过') : b('skip', '跳过', d.id, 'link');
+    const [first] = h.candidates;
+    if (h.state === 'language') return `<small>自动建议只支持中文，请直接选择体裁。</small> ${skip}`;
+    if (h.state === 'failed') return `<small>这一篇暂时无法给出建议，请直接选择体裁。</small> ${skip}`;
+    if (h.state === 'clear')
+      return `<div class="row">${accept(first, 'primary')}${skip}</div><div class="reasons">${reasons(first)}</div>`;
+    if (!first) return `<strong>依据不足</strong> <small>没有找到明显的体裁特征，请直接选择。</small> ${skip}`;
+    return `<div class="row"><strong>${h.state === 'close' ? '多个体裁接近' : '依据不足'}</strong>${skip}</div>
+      ${h.candidates.slice(0, 3).map((c) => `<div class="option">${accept(c)}<div class="reasons">${reasons(c)}</div></div>`).join('')}`;
+  }
+  async function loadHints() {
+    const current = ++round;
+    try {
+      let pending;
+      do {
+        const result = await api('suggestions', {});
+        if (current !== round) return;
+        for (const item of result.items) hints.set(item.id, item);
+        for (const slot of document.querySelectorAll('[data-hint]')) {
+          const d = byId(slot.dataset.hint);
+          const html = d && hint(d);
+          // Untouched rows keep their buttons, so a click in progress or the focus is not lost.
+          if (html && slot.dataset.shown !== html) {
+            slot.innerHTML = html;
+            slot.dataset.shown = html;
+          }
+        }
+        pending = result.pending;
+      } while (pending && view === 'blank' && page === 'library');
+      batch();
+    } catch {
+      if (current === round)
+        for (const slot of document.querySelectorAll('[data-hint]'))
+          if (!hints.has(slot.dataset.hint)) slot.textContent = '暂时无法读取建议，请直接选择体裁。';
+    }
+  }
   const row = (d) => `<article class="entry" data-id="${esc(d.id)}"><label class="pick"><input type="checkbox" data-pick="${esc(d.id)}" aria-label="选择 ${esc(d.title)}" ${picked.has(d.id) ? 'checked' : ''}></label><div class="body">${openDoc(d.id, d.title, 'title')}<p>${esc(d.preview)}</p>
+    ${view === 'blank' ? `<div class="hint" data-hint="${esc(d.id)}">${hint(d)}</div>` : ''}
     <div class="badges"><select data-genre="${esc(d.id)}" aria-label="《${esc(d.title)}》的体裁">${genreOptions(d.genre_id)}</select>${d.genre_basis === legacy ? tag('旧分类，待复核', 'warn') + b('keep', '确认沿用', d.id, 'compact') : ''}${b('styles', styleLabel(d), d.id, 'compact')}${tag(languages[d.language])}${tag(origins[d.origin])}${sourceBadge(d)}${d.tags ? tag(d.tags) : ''}<small>第 ${d.number} 版</small></div></div>
     <div>${!d.enabled ? tag('已禁用', 'warn') : `<small>风格 · ${statuses[d.style]}<br>素材 · ${statuses[d.material]}</small>`}</div><div class="actions">${openDoc(d.id, '查看文章', 'compact')}${button('delete', '彻底删除', d.id, 'danger compact')}</div></article>`;
 
@@ -77,6 +124,7 @@ const Shelf = (() => {
         (!filters.status || String(d.enabled) === filters.status) &&
         (matches.includes(d.id) || [d.title, d.tags, d.genre].join(' ').toLowerCase().includes(q)),
     );
+    if (view === 'blank') docs.sort((x, y) => skipped.has(x.id) - skipped.has(y.id));
     shown = docs.map((d) => d.id);
     for (const id of picked) if (!shown.includes(id)) picked.delete(id);
     $('total').textContent = docs.length + ' 篇文章';
@@ -92,8 +140,18 @@ const Shelf = (() => {
         : !docs.length
           ? '<p>没有符合条件的文章。</p>'
           : `<div class="list">${docs.map(row).join('')}</div>`;
+    if (view === 'blank' && docs.length) {
+      for (const slot of document.querySelectorAll('[data-hint]')) slot.dataset.shown = hint(byId(slot.dataset.hint));
+      loadHints();
+    }
   }
+  const suggested = (id) => {
+    const h = hints.get(id);
+    return view === 'blank' && h?.state === 'clear' && h.revision === byId(id)?.revision;
+  };
   function batch() {
+    if (!$('batch')) return;
+    const clear = [...picked].filter(suggested).length;
     const old = [...picked].filter((id) => byId(id).genre_basis === legacy).length;
     $('batch').innerHTML = !shown.length
       ? ''
@@ -103,6 +161,7 @@ const Shelf = (() => {
             : `<strong>已选 ${picked.size} 篇</strong>
         <select id="batch-genre" aria-label="批量设置体裁"><option value="*">改体裁为…</option>${genreOptions('*')}</select>
         ${b('batch-add', '加入风格', '', 'compact')}${b('batch-remove', '移出风格', '', 'compact')}
+        ${clear ? b('batch-accept', `按建议确认 · ${clear}`, '', 'compact') : ''}
         ${old ? b('batch-keep', `确认沿用旧分类 · ${old}`, '', 'compact') : ''}`
         }</div>`;
   }
@@ -125,7 +184,7 @@ const Shelf = (() => {
     await settled;
     const id = shown.includes(ids[0]) ? ids[0] : shown[Math.min(first, shown.length - 1)];
     if (id && first >= 0 && page === 'library')
-      document.querySelector(`[data-id="${id}"] ${control}`)?.focus({ preventScroll: true });
+      document.querySelector(`[data-id="${id}"]`)?.querySelector(control)?.focus({ preventScroll: true });
     done();
   }
   const undoButton = () => b('undo', '撤销');
@@ -248,6 +307,25 @@ const Shelf = (() => {
         return takeBack();
       case 'keep':
         return classify([choose(v, '', true)], '已确认沿用原体裁');
+      case 'accept': {
+        const [id, genreId] = v.split(',');
+        return classify(
+          [{ ...choose(id, genreId), suggestion: hints.get(id).key }],
+          `已改为「${state.genres.find((g) => g.id === genreId).name}」`,
+          '[data-act="shelf-accept"], select',
+        );
+      }
+      case 'batch-accept':
+        return classify(
+          [...picked].filter(suggested).map((id) => ({
+            ...choose(id, hints.get(id).candidates[0].genreId),
+            suggestion: hints.get(id).key,
+          })),
+          '已按建议分类',
+        );
+      case 'skip':
+        skipped.add(v);
+        return filter();
       case 'styles':
         return stylePanel([v], 'edit');
       case 'all':
