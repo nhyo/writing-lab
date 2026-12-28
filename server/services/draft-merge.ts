@@ -4,6 +4,7 @@ import { changes } from './changes';
 import { digest, ensure, one, rows, string, type Fields } from './common';
 import { readDraft, writeBody } from './tasks';
 import { traceMerge, traceUndo } from './traces';
+import { replacements } from './style-replace';
 
 type Patch = { at: number; before: string; after: string };
 type RecordRow = { edit: number; patches: string; undone: number; created: string };
@@ -79,33 +80,22 @@ export function mergeDraft(db: DatabaseSync, data: Fields) {
       return { edit };
     }
     ensure(data.action === 'preview' || data.action === 'apply');
-    const source = one<{ id: string; body: string; settings: string; purpose: string }>(
-      db,
-      `SELECT v.id,v.body,r.settings,r.purpose FROM writing_runs r
-       JOIN document_versions first ON first.id=r.output
-       JOIN documents d ON d.id=first.document_id
-       JOIN document_versions v ON v.id=d.current_id
-       WHERE r.id=? AND r.task_id=? AND r.state='done' AND r.purpose IN ('draft','import')`,
-      string(data.run),
-      draft.id,
-    );
-    const { span } = JSON.parse(source.settings);
-    ensure(
-      !span || span.edit === draft.edit,
-      '生成后正文已变动，已保留你的新内容。请重新选择范围。',
-    );
-    const append = !span && data.append === true;
-    const start = span?.start ?? (append ? draft.body.length : 0);
-    const end = span?.end ?? draft.body.length;
-    const next =
-      (append && draft.body && !draft.body.endsWith('\n') ? '\n' : '') +
-      source.body.replace(/\r\n?/g, '\n');
-    const { patches, coarse } = differences(draft.body.slice(start, end), next, start);
+    const proposal =
+      data.mode === 'style'
+        ? {
+            ...replacements(db, draft, data),
+            source: null,
+            coarse: false,
+            local: true,
+            append: false,
+          }
+        : fromRun(db, draft, data);
+    const { patches, source, append, coarse, local, scopeKey, summary } = proposal;
     const token = digest(
-      JSON.stringify([draft.id, draft.revision, draft.edit, source.id, append, patches]),
+      JSON.stringify([draft.id, draft.revision, draft.edit, source?.id, scopeKey, append, patches]),
     );
     if (data.action === 'preview')
-      return { token, patches, coarse, body: draft.body, local: !!span, append };
+      return { token, patches, coarse, body: draft.body, local, append, summary };
     ensure(data.token === token, '正文或建议已变化，请重新查看差异。未修改正文。');
     const selected = data.selected;
     ensure(
@@ -123,11 +113,40 @@ export function mergeDraft(db: DatabaseSync, data: Fields) {
     db.prepare('INSERT INTO draft_merges(task_id,edit,source,patches) VALUES(?,?,?,?)').run(
       draft.id,
       edit,
-      source.id,
+      source?.id ?? null,
       JSON.stringify(chosen),
     );
-    // Imported drafts may be the author's own writing, so their text is never taken for a model's.
-    traceMerge(db, draft.id, source.purpose === 'draft' ? source.id : null, draft.body, body, chosen);
-    return { edit };
+    traceMerge(
+      db,
+      draft.id,
+      source?.purpose === 'draft' ? source.id : null,
+      draft.body,
+      body,
+      chosen,
+    );
+    return source ? { edit } : { edit, body };
   });
+}
+
+function fromRun(db: DatabaseSync, draft: ReturnType<typeof readDraft>, data: Fields) {
+  const source = one<{ id: string; body: string; settings: string; purpose: string }>(
+    db,
+    `SELECT v.id,v.body,r.settings,r.purpose FROM writing_runs r
+       JOIN document_versions first ON first.id=r.output
+       JOIN documents d ON d.id=first.document_id
+       JOIN document_versions v ON v.id=d.current_id
+       WHERE r.id=? AND r.task_id=? AND r.state='done' AND r.purpose IN ('draft','import')`,
+    string(data.run),
+    draft.id,
+  );
+  const { span } = JSON.parse(source.settings);
+  ensure(!span || span.edit === draft.edit, '生成后正文已变动，已保留你的新内容。请重新选择范围。');
+  const append = !span && data.append === true;
+  const start = span?.start ?? (append ? draft.body.length : 0);
+  const end = span?.end ?? draft.body.length;
+  const next =
+    (append && draft.body && !draft.body.endsWith('\n') ? '\n' : '') +
+    source.body.replace(/\r\n?/g, '\n');
+  const { patches, coarse } = differences(draft.body.slice(start, end), next, start);
+  return { source, patches, coarse, local: !!span, append, scopeKey: null, summary: undefined };
 }

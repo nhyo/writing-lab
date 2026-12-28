@@ -6,6 +6,8 @@
 
 [架构与技术决策](docs/architecture.md) · [第一阶段任务与验收](docs/phase-1.md) · [第二阶段任务与验收](docs/phase-2.md) · [第三阶段任务与验收](docs/phase-3.md) · [第四阶段技术路线](docs/phase-4.md) · [首版验收](docs/phase-4-validation.md) · [第五阶段 · 体裁与风格分离](docs/phase-5.md)
 
+[第六阶段 · 个人风格学习](docs/phase-6.md) · [第七阶段计划 · 写作诊断、局部编辑与作者反馈](docs/phase-7.md)
+
 ## 现在可以使用什么
 
 **本机文库**　安装 Node.js 24.14 或更高版本，在根目录执行以下命令。首次安装依赖需要网络，之后可以断网启动。

@@ -61,7 +61,8 @@ const Writer = (() => {
     checking = '',
     // Pasted text is reported once, so it is never mistaken for the author's own rewording.
     pasted = [];
-  let settingsOpen = !matchMedia('(max-width: 820px)').matches;
+  const stacked = matchMedia('(max-width: 960px)');
+  let settingsOpen = !stacked.matches;
   const count = (s) => {
     let size = 0;
     for (const ch of s) if (!/\s/u.test(ch)) size++;
@@ -148,10 +149,18 @@ const Writer = (() => {
   }
   function editor(c) {
     return `<form id="task-form" class="draft-workspace" autocomplete="off">
+      <aside class="card draft-tools" aria-label="写作工具">
+        <h3>写作工具</h3>
+        <div class="draft-tool-list">
+          ${b('replace', '风格替换', '', 'compact')}
+          ${b('find', '查找替换', '', 'compact')}
+          ${b('check', '本地检测', '', 'compact')}
+        </div>
+        <div id="draft-check" class="note" role="status" hidden></div>
+      </aside>
       <section class="card manuscript">
         <input aria-label="草稿标题" name="topic" placeholder="无标题草稿" value="${esc(c.topic)}" maxlength="500">
-        <div class="spread draft-assist"><div class="row">${b('assist', 'AI 辅写', '', 'compact')}<small>选中润色 · 光标续写</small>${b('check', '本地检测', '', 'compact')}</div><div class="row">${b('edits', '我的修改', '', 'compact link')}${b('log', '合并记录', '', 'compact link')}</div></div>
-        <div id="draft-check" class="note" role="status" hidden></div>
+        <div class="spread draft-assist"><div class="row">${b('assist', 'AI 辅写', '', 'compact')}<small>选中润色 · 光标续写</small></div><div class="row">${b('edits', '我的修改', '', 'compact link')}${b('log', '合并记录', '', 'compact link')}</div></div>
         <textarea id="draft-body" name="body" aria-label="草稿正文" placeholder="从这里开始写作…" maxlength="2000000">\n${esc(manuscript)}</textarea>
         <div class="spread draft-footer">
           <div class="row"><small id="draft-count" title="当前字数 / 初稿目标字数">${tally(manuscript, c.length)}</small><small role="status" id="draft-status">${edit ? '已保存到本机' : '自动保存到本机'}</small></div>
@@ -221,7 +230,7 @@ const Writer = (() => {
     settingsOpen = open;
     document.querySelector('.draft-settings').hidden = !open;
     document.querySelector('[data-act=write-toggle]').textContent = open ? '收起设置' : '写作设置';
-    if (open && matchMedia('(max-width: 820px)').matches)
+    if (open && stacked.matches)
       document.querySelector('.draft-settings').scrollIntoView({ block: 'start' });
   }
   function statusText(text, failed = false) {
@@ -717,6 +726,17 @@ const Writer = (() => {
         const body = $('draft-body');
         return prepare({ start: body.selectionStart, end: body.selectionEnd, edit });
       }
+      case 'find':
+      case 'replace':
+        if (!$('draft-body').value.trim()) return message('请先写一些正文');
+        return DraftMerge.replace({ ...taskInfo(), edit }, (saved) => {
+          edit = saved.edit;
+          manuscript = saved.body;
+          $('draft-body').value = manuscript;
+          $('draft-count').textContent = tally(manuscript, task.card.length);
+          showCheck();
+          statusText('已保存到本机');
+        }, act === 'find');
       case 'check':
         if (!$('draft-body').value.trim()) return message('正文还是空的，写一些再检测');
         if (checking) return message('本机正在检测，请稍后再试');

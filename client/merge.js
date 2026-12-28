@@ -70,6 +70,79 @@ const DraftMerge = (() => {
       });
     target.scrollIntoView({ block: 'start' });
   }
+  async function replace(info, saved, manual) {
+    const base = { ...info, mode: 'style' };
+    const heading = manual ? '查找替换' : '风格替换';
+    let cursor = 0, skipped = 0, replaced = 0;
+    async function preview() {
+      const result = await request({ ...base, action: 'preview' });
+      let index = result.patches.findIndex((p) => p.at >= cursor);
+      function show() {
+        const { body, patches, token, summary } = result;
+        const p = patches[index];
+        const count = '已替换 ' + replaced + ' 处 · 已跳过 ' + skipped + ' 处';
+        if (!p) {
+          panel(heading, `<p>${esc(summary)}</p><p role="status">${skipped || replaced ? count + '，已到文末。' : manual ? '没有找到匹配的文字。' : '没有找到有足够样本支持的替换，正文未改动。'}</p>
+            ${replaced ? '<p>改动已保存，可在「合并记录」查看并撤销最近一次操作。</p>' : ''}`);
+          return;
+        }
+        const left = body.slice(0, p.at);
+        const end = p.at + p.before.length;
+        const remaining = patches.length - index;
+        const context = (x) => delta(x, body.slice(Math.max(0, x.at - 64), x.at), body.slice(x.at + x.before.length, x.at + x.before.length + 64));
+        $('draft-body').setSelectionRange(p.at, end);
+        panel(heading, `<small>${esc(summary)} · 仅在本机处理</small>
+          <div class="patch"><div class="spread"><strong>第 ${left.split('\n').length} 行 · 还剩 ${remaining} 处</strong><small>${esc(p.reason)}</small></div>${context(p)}</div>
+          <div class="spread"><small role="status">${count}</small><div class="row">
+            <button id="skip-style">跳过</button><button id="replace-style" class="primary">替换</button>
+            <button id="replace-rest">全部替换（${remaining}）</button></div></div>
+          <p>替换后立即保存并定位下一处。全部替换仅处理当前及后续位置，已跳过的原文会保留。</p>
+          <details id="style-rest"><summary>预览剩余全部差异</summary><div></div></details>`);
+        const rest = $('style-rest');
+        rest.ontoggle = () => {
+          if (rest.open && !rest.lastElementChild.childElementCount)
+            rest.lastElementChild.innerHTML = patches.slice(index).map((x) => '<div class="patch">' + context(x) + '</div>').join('');
+        };
+        $('skip-style').onclick = () => run(() => {
+          skipped++;
+          index++;
+          show();
+        });
+        const accept = (all) => run(async () => {
+          const selected = Array.from({ length: all ? remaining : 1 }, (_, i) => index + i);
+          const updated = await request({ ...base, action: 'apply', token, selected });
+          base.edit = updated.edit;
+          replaced += selected.length;
+          saved(updated);
+          if (all || remaining === 1) {
+            index = patches.length;
+            return show();
+          }
+          cursor = p.at + p.after.length;
+          if (manual) base.start = cursor;
+          panel(heading, '<p>已保存，正在定位下一处…</p>');
+          await preview();
+        });
+        $('replace-style').onclick = () => accept(false);
+        $('replace-rest').onclick = () => accept(true);
+      }
+      show();
+    }
+    if (!manual) return preview();
+    const field = $('draft-body');
+    const selection = field.value.slice(field.selectionStart, field.selectionEnd);
+    panel(heading, `<label>查找<input id="find-text" maxlength="200"></label>
+      <label>替换为<input id="new-text" maxlength="200" placeholder="留空将删除匹配文字"></label>
+      <p>全文精确匹配，区分大小写，包含引文和代码。预览不会修改正文。</p>
+      <button id="find-preview" class="primary">预览差异</button>`);
+    if (selection.length <= 200 && !selection.includes('\n')) $('find-text').value = selection;
+    $('find-text').focus();
+    $('find-preview').onclick = () => run(() => {
+      base.find = $('find-text').value;
+      base.replacement = $('new-text').value;
+      return preview();
+    });
+  }
   async function log(info, done) {
     const records = await request({ ...info, action: 'log' });
     panel(
@@ -144,5 +217,5 @@ const DraftMerge = (() => {
           await edits(id);
         });
   }
-  return { review, log, edits, delta };
+  return { review, replace, log, edits, delta };
 })();
