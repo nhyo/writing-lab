@@ -1296,3 +1296,13 @@ label[hidden] {
     display: block;
   }
 }
+.rule-group {
+  margin: 24px 0 10px;
+}
+.rule-off {
+  margin: 24px 0;
+}
+.rule-off summary {
+  cursor: pointer;
+  margin-bottom: 10px;
+}

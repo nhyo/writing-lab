@@ -8,7 +8,7 @@ const { openStore } = require('../dist/db/connection');
 const { Documents } = require('../dist/services/documents');
 const { join } = require('./fixtures/styles.cjs');
 
-test('H04 H05 稳定特征与自动发现 · 逐篇数值、原句、加入并确认规则、停用后重算和窄屏', async (t) => {
+test('H04–H06 稳定特征、自动发现与审核 · 逐篇数值、原句、改写确认、拒绝、合并、停用后重算和窄屏', async (t) => {
   const dir = fs.mkdtempSync(path.resolve('private/baseline-ui-'));
   const docs = new Documents(openStore(dir));
   const ids = [1, 2, 3, 4, 5].map((n) => docs.import({ title: '合成文章' + n, genre: '随笔', body: `为什么第${n}次还要核对？我们把记录重新看了一遍，又补上了缺少的部分。谁还记得第${n}次的结果？` }).id);
@@ -54,11 +54,41 @@ test('H04 H05 稳定特征与自动发现 · 逐篇数值、原句、加入并�
   await page.getByText('以提问结尾', { exact: false }).first().waitFor();
   assert.equal(await page.getByRole('button', { name: '标注原句' }).count(), 0);
   await click('关闭');
-  await found.getByRole('button', { name: '加入规则' }).click();
+  // 拒绝后可从提示条撤销，再改写并确认。
+  await found.getByRole('button', { name: '拒绝' }).click();
   await found.waitFor({ state: 'detached' });
-  const rule = page.locator('section.card').filter({ has: page.getByRole('heading', { name: '末句是提问' }) });
+  await page.locator('#notice').getByRole('button', { name: '撤销' }).click();
+  await found.getByRole('button', { name: '改写' }).click();
+  await page.locator('#style-form [name=advice]').fill('用读者关心的问题收尾');
+  await page.getByRole('button', { name: '保存并确认' }).click();
+  const rule = page.locator('[data-rule]').filter({ has: page.getByRole('heading', { name: '末句是提问' }) });
+  await rule.getByText('已启用').waitFor();
+  assert.match(await rule.innerText(), /用读者关心的问题收尾/);
+  // 主题相近的规则先选择处理方式。
+  await click('＋ 手工归纳');
+  for (const [k, v] of [['topic', '收尾方式'], ['statement', '最后点题'], ['advice', '回到主题']]) await page.locator(`#style-form [name=${k}]`).fill(v);
+  await click('保存候选');
+  const mine = page.locator('[data-rule]').filter({ has: page.getByRole('heading', { name: '最后点题' }) });
+  await mine.getByRole('button', { name: '逐篇复核' }).click();
+  await click('标注原句');
+  await page.selectOption('[name=verdict]', 'support');
+  await page.locator('#style-form [name=reason]').fill('人工核对');
+  await click('保存标注');
+  await mine.getByRole('button', { name: '确认规则' }).click();
+  await page.getByText('先处理相近的写法').waitFor();
+  await shot('overlap-desktop');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot('overlap-narrow');
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await click('合并到这条');
+  assert.equal(await page.locator('#style-form [name=topic]').inputValue(), '结尾');
+  await page.getByRole('dialog').getByRole('button', { name: '合并', exact: true }).click();
+  await rule.getByText('待确认', { exact: true }).waitFor();
+  await page.getByText('已停用 · 1').waitFor();
   await rule.getByRole('button', { name: '确认规则' }).click();
   await rule.getByText('已启用').waitFor();
+  await rule.scrollIntoViewIfNeeded();
+  await shot('audit-desktop');
   await page.setViewportSize({ width: 390, height: 844 });
   await shot('found-narrow');
   await page.setViewportSize({ width: 1280, height: 900 });

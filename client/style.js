@@ -19,11 +19,28 @@ const StyleLab = (() => {
   const alternatives = () => profiles().filter((p) => p.id !== id && p.samples.length);
   const save = async (data) => {
     const result = await api('style/change', { profile: id, token: view?.token, ...data });
+    if (result.near) return overlap(data, result.near);
     id = result.id;
     if (modal.open) modal.close();
     await refresh();
-    message('已更新档案');
+    const undo = ['status', 'edit', 'adopt', 'reject', 'merge'].includes(data.action) && view?.decided.find((x) => x.undoable);
+    message('已更新档案', undo ? ' ' + b('undo', '撤销', undo.id, 'compact') : '');
   };
+  // The author chooses before two instructions on one subject are both sent to the model.
+  let pending;
+  function overlap(data, near) {
+    pending = data;
+    const rules = near.filter((x) => x.rule);
+    const self = data.rule && view.rules.find((r) => r.rule_id === data.rule);
+    panel(
+      '先处理相近的写法',
+      `<p>下面${near.length > 1 ? '这些写法' : '这条写法'}已经启用，和要启用的规则讲的是同一方面。</p>
+ ${near.map((x) => `<div class="spread decision"><div>${tag(x.from)} ${esc(x.topic)} · ${esc(x.advice)}</div>${x.rule && self ? b('merge', '合并到这条', [data.rule, x.rule].join(','), 'compact') : ''}</div>`).join('')}
+ ${near.some((x) => x.same) ? '<p>主题相同的规则只能启用一条。</p>' : '<p>都保留时，起草会同时收到这些要求。</p>'}
+ ${near.some((x) => !x.rule) ? '<p>独立偏好需在「我的偏好」中修改或撤销。</p>' : ''}
+ <div class="actions">${rules.length ? b('replace', '停用旧规则并启用', rules.map((x) => x.rule).join(','), 'primary') : ''}${near.some((x) => x.same) ? '' : b('keep', '都保留', '', rules.length ? '' : 'primary')}${button('close', '取消')}</div>`,
+    );
+  }
   async function load() {
     const items = profiles();
     if (!items.some((p) => p.id === id))
@@ -160,36 +177,53 @@ const StyleLab = (() => {
         : drafts < limits.reference
           ? `完整的无规则模型初稿现有 ${drafts} 份，满 ${limits.reference} 份后才能判断用词、标点和句长，目前只检查开头和结尾。`
           : `依据 ${articles} 篇文章，与 ${drafts} 份模型初稿对比。`;
-    return `<section class="card"><h2>自动发现 · ${list.length}</h2><p>${why}加入后仍需你确认才会用于起草。</p>
+    return `<section class="card"><h2>自动发现 · ${list.length}</h2><p>${why}确认后才会用于起草。</p>
  ${list
    .map(
-     (r) => `<div class="spread decision" data-found="${r.id}"><div><strong>${esc(r.statement)}</strong>　${tag(r.distinct ? '与模型初稿不同' : '每篇都这样，尚未与模型对比', r.distinct ? 'good' : '')} ${r.firm ? '' : tag('初步观察', 'warn')}<br><small>建议　${esc(r.advice)}　·　${summary(r)}</small></div>
- <div class="row">${b('found', '查看依据', r.id, 'compact')}${r.rule ? b('reviews', '查看已有规则', r.rule, 'compact') : b('adopt', '加入规则', r.id, 'compact')}</div></div>`,
+     (r) => `<div class="spread decision" data-found="${r.id}"><div><strong>${esc(r.statement)}</strong>　${tag(r.distinct ? '与模型初稿不同' : '每篇都这样，尚未与模型对比', r.distinct ? 'good' : '')} ${r.firm ? '' : tag('初步观察', 'warn')}${r.again ? tag('曾拒绝，依据已增加', 'warn') : ''}<br><small>建议　${esc(r.advice)}　·　${summary(r)}</small></div>
+ <div class="row">${b('found', '查看依据', r.id, 'compact')}${r.rule ? b('reviews', '查看已有规则', r.rule, 'compact') : b('adopt', '确认', r.id, 'compact') + b('rewrite', '改写', r.id, 'compact')}${b('reject', '拒绝', r.id, 'compact')}</div></div>`,
    )
    .join('') || '<p>暂时没有新的候选。</p>'}</section>`;
   }
-  function rules() {
-    return (
-      discovered() +
-      `<div class="spread section-head"><p>每篇只计一次。支持篇数反映样本覆盖情况。</p>${b('edit', '＋ 手工归纳')}</div>` +
-      view.rules
-        .map(
-          (r) => `<section class="card">
- <div class="spread"><h2>${esc(r.statement)}</h2><div class="row">${tag(r.topic)}${tag(r.active ? '已启用' : r.status === 'confirmed' ? '缺少支持，已退出' : statuses[r.status], r.active ? 'good' : 'warn')}</div></div>
+  function ruleCard(r) {
+    // A preference or a later rule under the same topic is sent instead of this one.
+    const over = r.active && view.choices.find((c) => c.topic === r.topic && c.id !== r.rule_id);
+    const open = r.status !== 'disabled';
+    return `<section class="card" data-rule="${r.rule_id}">
+ <div class="spread"><h2>${esc(r.statement)}</h2><div class="row">${tag(r.topic)}${tag(r.active ? '已启用' : r.status === 'confirmed' ? '缺少支持，已退出' : statuses[r.status], r.active ? 'good' : 'warn')}${over ? tag('同主题的' + over.source + '优先', 'warn') : ''}</div></div>
  <p>${esc(r.advice)} · ${r.method === 'question' ? '首句字面检查' : r.template ? '自动发现，逐篇判断' : r.extracted ? '模型提取' : '作者归纳'} · 第 ${r.revision} 版</p>
  <div class="row rule-counts">${Object.entries(verdicts)
    .map(([k, v]) => b('reviews', v + ' ' + r.counts[k], r.rule_id + ',' + k))
    .join('')}</div>
- <div class="actions">${b('reviews', '逐篇复核', r.rule_id, 'primary')}${r.counts.support && !r.active ? b('confirm', '确认规则', r.rule_id) : ''}${b('edit', '编辑', r.rule_id)}${r.status !== 'disabled' ? b('disable', '停用', r.rule_id) : ''}</div>
+ <div class="actions">${b('reviews', '逐篇复核', r.rule_id, 'primary')}${r.counts.support && !r.active ? b('confirm', '确认规则', r.rule_id) : ''}${b('edit', '改写', r.rule_id)}${open && view.rules.some((x) => x !== r && x.status !== 'disabled') ? b('merge', '合并…', r.rule_id) : ''}${open ? b('disable', '停用', r.rule_id) : ''}</div>
  <details><summary>规则版本</summary>${view.versions
    .filter((x) => x.rule_id === r.rule_id)
    .map(
      (x) =>
        `<p>第 ${x.revision} 版 · ${stamp(x.created)} · ${statuses[x.status]} · ${esc(x.topic)}<br>${esc(x.statement)} → ${esc(x.advice)}</p>`,
    )
-   .join('')}</details></section>`,
-        )
-        .join('')
+   .join('')}</details></section>`;
+  }
+  const acts = { confirm: '确认', edit: '改写', adopt: '采用候选', disable: '停用', reopen: '改回待确认', merge: '合并', reject: '拒绝' };
+  function rules() {
+    const waiting = view.rules.filter((r) => r.status === 'candidate'),
+      used = view.rules.filter((r) => r.status === 'confirmed'),
+      off = view.rules.filter((r) => r.status === 'disabled');
+    const group = (name, list) => (list.length ? `<h3 class="rule-group">${name} · ${list.length}</h3>` + list.map(ruleCard).join('') : '');
+    return (
+      discovered() +
+      `<div class="spread section-head"><p>每篇只计一次。支持篇数反映样本覆盖情况。</p>${b('edit', '＋ 手工归纳')}</div>` +
+      group('待确认', waiting) +
+      group('已确认', used) +
+      (off.length ? `<details class="rule-off"><summary>已停用 · ${off.length}</summary>${off.map(ruleCard).join('')}</details>` : '') +
+      (view.decided.length
+        ? `<section class="card"><h2>最近处理</h2><p>从最近一次开始依次撤销。撤销会恢复原来的状态和证据，并保留版本记录。</p>${view.decided
+            .map(
+              (x) =>
+                `<div class="spread decision"><div>${stamp(x.created)}　${acts[x.action]}　${esc(x.names.join('、'))}</div>${x.undoable ? b('undo', '撤销', x.id, 'compact') : ''}</div>`,
+            )
+            .join('')}</section>`
+        : '')
     );
   }
   function choices(list) {
@@ -286,6 +320,28 @@ const StyleLab = (() => {
       const data = Object.fromEntries(new FormData(f));
       run(() => submit(data));
     };
+  }
+  // What the author saw. The server refuses the decision when the evidence is no longer the same.
+  const sealed = (key) => ({ template: key, seal: found.list.find((x) => x.id === key)?.seal });
+  function rewrite(heading, r, submit) {
+    const fixed = !('revision' in r) || r.method === 'question' || r.template;
+    form(
+      heading,
+      input('topic', '主题', r.topic) +
+        (fixed ? `<p>固定观察 · ${esc(r.statement)}</p>` : input('statement', '观察描述', r.statement)) +
+        input('advice', '使用建议', r.advice) +
+        `<p>只改主题或建议时保留证据。${fixed ? '' : '改动观察描述后需重新标注证据，只能先保存为候选。'}</p>` +
+        (r.counts.support ? '<button name="confirm" value="1" class="primary">保存并确认</button> ' : ''),
+      '保存候选',
+      submit,
+    );
+    const f = $('style-form');
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      const { confirm, ...data } = Object.fromEntries(new FormData(f, e.submitter));
+      run(() => submit({ ...data, confirm: confirm === '1' }));
+    };
+    if (r.counts.support) f.querySelector('button[type=submit]:last-of-type').className = '';
   }
   async function trace(value) {
     const [other, ...parts] = value.split(','),
@@ -433,7 +489,37 @@ const StyleLab = (() => {
       case 'found':
         return reviews(found.list.find((x) => x.id === v));
       case 'adopt':
-        return save({ action: 'adopt', template: v });
+        return save({ action: 'adopt', ...sealed(v), confirm: true });
+      case 'reject':
+        return save({ action: 'reject', ...sealed(v) });
+      case 'rewrite': {
+        const x = found.list.find((x) => x.id === v);
+        return rewrite('改写候选', x, (data) => save({ action: 'adopt', ...sealed(v), ...data }));
+      }
+      case 'undo':
+        return save({ action: 'undo', decision: Number(v) });
+      case 'replace':
+        return save({ ...pending, replace: v.split(','), keep: true });
+      case 'keep':
+        return save({ ...pending, keep: true });
+      case 'merge': {
+        const others = view.rules.filter((x) => x !== r && x.status !== 'disabled');
+        const into = others.find((x) => x.rule_id === arg) ?? others[0];
+        form(
+          '合并规则',
+          `<p>「${esc(r.statement)}」会停用，你标注过的原句并入所选规则。合并后的规则需重新确认。</p>` +
+            select('into', '合并到', Object.fromEntries(others.map((x) => [x.rule_id, `${x.topic} · ${x.statement}`])), into.rule_id) +
+            input('topic', '主题', into.topic) +
+            input('advice', '使用建议', into.advice),
+          '合并',
+          (data) => save({ action: 'merge', rule: rid, ...data }),
+        );
+        $('style-form').elements.into.onchange = (e) => {
+          const x = others.find((x) => x.rule_id === e.target.value);
+          for (const name of ['topic', 'advice']) $('style-form').elements[name].value = x[name];
+        };
+        return;
+      }
       case 'habit':
         return habit(v);
       case 'habit-method':
@@ -483,16 +569,12 @@ const StyleLab = (() => {
       case 'clear':
         return save({ action: 'evidence', rule: rid, verdict: 'clear', segment: arg });
       case 'edit':
+        if (r) return rewrite('改写规则', r, (data) => save({ action: 'edit', rule: rid, statement: r.statement, ...data }));
         return form(
-          r ? '编辑规则' : '手工归纳',
-          input('topic', '主题', r?.topic) +
-            (r?.method === 'question' || r?.template
-              ? `<p>固定观察 · ${esc(r.statement)}</p>`
-              : input('statement', '观察描述', r?.statement)) +
-            input('advice', '使用建议', r?.advice) +
-            '<p>修改后需重新核对证据并确认。旧版本保留在历史中。</p>',
+          '手工归纳',
+          input('topic', '主题') + input('statement', '观察描述') + input('advice', '使用建议'),
           '保存候选',
-          (x) => save({ action: r ? 'edit' : 'create', rule: rid, statement: r?.statement, ...x }),
+          (x) => save({ action: 'create', ...x }),
         );
       case 'confirm':
       case 'disable':

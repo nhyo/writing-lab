@@ -34,9 +34,12 @@ function setup(t) {
       view,
       found: () => styleView(db, { profile, suggest: '1' }),
       act: (data, token = view().token) => styleChange(db, { profile, token, ...data }),
+      // 按作者看到的候选提交。
+      take: (template, extra = {}, seal = styleView(db, { profile, suggest: '1' }).list.find((x) => x.id === template)?.seal) =>
+        styleChange(db, { profile, token: view().token, action: 'adopt', template, seal, ...extra }),
     };
   };
-  return { docs, db, add, draft, open };
+  return { docs, db, add, draft, open, writing };
 }
 
 test('H05 模板都有对应的特征，编号不重复，逐篇给出支持、反例和不适用', () => {
@@ -61,7 +64,7 @@ test('H05 候选不自动保存，加入后逐篇判断，确认后才生效，�
   const { docs, db, add, draft, open } = setup(t);
   const ids = [1, 2, 3, 4, 5].map((n) => add(n, `第${n}次整理时雨已经停了。大家把记录重新看了一遍，又补上了缺少的部分。谁还记得第${n}次的结果？`));
   const profile = join(db, '随笔', ...ids);
-  const { view, found, act } = open(profile);
+  const { view, found, act, take } = open(profile);
   const names = () => found().list.map((x) => x.id);
   // 没有初稿时只提出每篇都一样的开头或结尾，频率类不下结论。
   assert.deepEqual(names(), ['closeQuestion:high']);
@@ -74,9 +77,9 @@ test('H05 候选不自动保存，加入后逐篇判断，确认后才生效，�
   assert.deepEqual(first.find((x) => x.id === 'dash:low').counts, { support: 5, counter: 0, unknown: 0 });
   assert.equal(view().rules.length, 1, '查看候选不写入数据');
 
-  act({ action: 'adopt', template: 'closeQuestion:high' });
-  assert.throws(() => act({ action: 'adopt', template: 'closeQuestion:high' }), /依据已变化/);
-  assert.throws(() => act({ action: 'adopt', template: 'link:high' }), /依据已变化/);
+  take('closeQuestion:high');
+  assert.throws(() => take('closeQuestion:high'), /依据已变化/);
+  assert.throws(() => take('link:high'), /依据已变化/);
   const rule = () => view().rules.find((r) => r.template === 'closeQuestion:high');
   assert.ok(!names().includes('closeQuestion:high'));
   assert.deepEqual([rule().status, rule().active, rule().counts.support], ['candidate', false, 5]);
@@ -93,9 +96,9 @@ test('H05 候选不自动保存，加入后逐篇判断，确认后才生效，�
   // 旧页面的令牌不能加入候选，文章不足后候选消失。
   const old = view().token;
   docs.change(ids[4], { revision: docs.detail(ids[4]).doc.revision, action: 'enable', enabled: false });
-  assert.throws(() => act({ action: 'adopt', template: 'dash:low' }, old), /档案已变化/);
+  assert.throws(() => act({ action: 'adopt', template: 'dash:low', seal: 'x' }, old), /档案已变化/);
   assert.deepEqual(names(), []);
-  assert.throws(() => act({ action: 'adopt', template: 'dash:low' }), /依据已变化/);
+  assert.throws(() => take('dash:low'), /依据已变化/);
   assert.equal(rule().counts.support + rule().counts.counter, 4);
 
   // 停用后不再重复提出。
@@ -107,10 +110,10 @@ test('H05 候选不自动保存，加入后逐篇判断，确认后才生效，�
 test('H05 提问开头指向每个风格自带的规则，不重复新建，快照可回退', (t) => {
   const { db, add, open } = setup(t);
   const profile = join(db, '随笔', ...[1, 2, 3, 4, 5].map((n) => add(n, `为什么第${n}次还要核对？大家把第${n}份记录重新看了一遍，又补上了缺少的部分。`)));
-  const { view, found, act } = open(profile);
+  const { view, found, act, take } = open(profile);
   const own = view().rules[0].rule_id;
   assert.deepEqual(found().list.map((x) => [x.id, x.rule]), [['openQuestion:high', own]]);
-  assert.throws(() => act({ action: 'adopt', template: 'openQuestion:high' }), /依据已变化/);
+  assert.throws(() => take('openQuestion:high'), /已有的对应规则/);
   act({ action: 'snapshot' });
   act({ action: 'status', rule: own, status: 'confirmed' });
   assert.deepEqual(found().list, []);

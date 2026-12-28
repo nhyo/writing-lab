@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { choice, ensure, rows, string, type Fields } from './common';
 import type { Sample } from './statistics';
-import { check, suggest } from './templates';
+import { check } from './templates';
 import { getGenre } from './genres';
 
 // An empty id stands for a draft without a style. It still has genre and global preferences.
@@ -235,31 +235,6 @@ export function appendRule(
  FROM style_rule_evidence WHERE rule_id=? AND revision=?`,
     ).run(revision, rule.rule_id, copy);
 }
-// What the current articles suggest, judged the same way as a saved rule. Nothing is stored until the
-// author adopts it. A template that already has a rule is not proposed again, even if it was disabled.
-export function proposals(db: DatabaseSync, view: Decisions, samples: Sample[], drafts: Sample[]) {
-  return suggest(samples, drafts).flatMap((s) => {
-    if (view.rules.some((r) => r.template === s.id)) return [];
-    // Every style starts with a rule about opening questions, which covers this template.
-    const own = s.id === 'openQuestion:high' ? view.rules.find((r) => r.method === 'question') : undefined;
-    if (own && own.status !== 'candidate') return [];
-    const { counts, reviews } = judge(
-      db,
-      { ...s, rule_id: '', method: 'manual', extracted: 0, template: s.id, bound: s.limit, revision: 0, status: 'candidate', created: '' },
-      samples,
-    );
-    return [{ ...s, counts, reviews, rule: own?.rule_id ?? null }];
-  });
-}
-export function adopt(db: DatabaseSync, p: Profile, view: Decisions, samples: Sample[], drafts: Sample[], id: string) {
-  const found = proposals(db, view, samples, drafts).find((x) => x.id === id && !x.rule);
-  ensure(found, '依据已变化，请刷新后重试');
-  const rule_id = randomUUID();
-  const { topic, statement, advice, limit } = found;
-  db.prepare("INSERT INTO style_rules VALUES(?,?,'manual')").run(rule_id, p.id);
-  db.prepare('INSERT INTO rule_templates VALUES(?,?,?)').run(rule_id, id, limit);
-  appendRule(db, { rule_id, topic, statement, advice, status: 'candidate' }, 1);
-}
 export function revise(db: DatabaseSync, p: Profile, samples: Sample[], view: Decisions, data: Fields) {
   const action = data.action;
   if (action === 'preference') {
@@ -295,52 +270,32 @@ export function revise(db: DatabaseSync, p: Profile, samples: Sample[], view: De
   const r = view.rules.find((v) => v.rule_id === data.rule);
   ensure(r, '找不到该风格的规则');
   const next = r.revision + 1;
-  if (action === 'edit') {
-    const statement = required(data.statement);
-    ensure((r.method === 'manual' && !r.template) || statement === r.statement, '自动观察的定义固定，可另建手工归纳');
-    appendRule(
-      db,
-      {
-        ...r,
-        statement,
-        topic: required(data.topic),
-        advice: required(data.advice),
-        status: 'candidate',
-      },
-      next,
-    );
-  } else if (action === 'status') {
-    const status = choice(data.status, ['confirmed', 'disabled', 'candidate'] as const);
-    ensure(status !== 'confirmed' || r.counts.support > 0, '至少需要一篇支持文章');
-    appendRule(db, { ...r, status }, next, r.revision);
-  } else {
-    ensure(action === 'evidence');
-    const s = samples.find((s) => s.obs.some((x) => x.segment === data.segment));
-    ensure(s, '请选择本档案中有效的原句');
-    const segment = required(data.segment);
-    ensure(
-      r.method !== 'question' || s.obs.some((o) => o.ordinal === 0 && o.segment === segment),
-      '只能核对获准的首句',
-    );
-    const verdict = choice(data.verdict, ['support', 'counter', 'unknown', 'clear'] as const);
-    appendRule(
-      db,
-      { ...r, status: r.status === 'disabled' ? 'disabled' : 'candidate' },
-      next,
-      r.revision,
-    );
-    db.prepare('DELETE FROM style_rule_evidence WHERE rule_id=? AND revision=? AND segment=?').run(
+  ensure(action === 'evidence');
+  const s = samples.find((s) => s.obs.some((x) => x.segment === data.segment));
+  ensure(s, '请选择本档案中有效的原句');
+  const segment = required(data.segment);
+  ensure(
+    r.method !== 'question' || s.obs.some((o) => o.ordinal === 0 && o.segment === segment),
+    '只能核对获准的首句',
+  );
+  const verdict = choice(data.verdict, ['support', 'counter', 'unknown', 'clear'] as const);
+  appendRule(
+    db,
+    { ...r, status: r.status === 'disabled' ? 'disabled' : 'candidate' },
+    next,
+    r.revision,
+  );
+  db.prepare('DELETE FROM style_rule_evidence WHERE rule_id=? AND revision=? AND segment=?').run(
+    r.rule_id,
+    next,
+    segment,
+  );
+  if (verdict !== 'clear')
+    db.prepare('INSERT INTO style_rule_evidence VALUES(?,?,?,?,?)').run(
       r.rule_id,
       next,
       segment,
+      verdict,
+      required(data.reason),
     );
-    if (verdict !== 'clear')
-      db.prepare('INSERT INTO style_rule_evidence VALUES(?,?,?,?,?)').run(
-        r.rule_id,
-        next,
-        segment,
-        verdict,
-        required(data.reason),
-      );
-  }
 }

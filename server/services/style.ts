@@ -1,7 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { transaction } from '../db/connection';
 import { rows, string, digest, ensure, type Fields } from './common';
-import { adopt, decisions, proposals, required, revise } from './decisions';
+import { decide, log, proposals } from './audit';
+import { decisions, required, revise } from './decisions';
 import { getGenre } from './genres';
 import { createStyle, getStyle, memberStates } from './profiles';
 import { samplesFor } from './samples';
@@ -33,7 +34,8 @@ export function context(db: DatabaseSync, id: string, genre: string | null = nul
     all = samplesFor(db, id),
     current = included(db, id, all);
   const view = decisions(db, p, current, genre),
-    snaps = snapshots(db, p);
+    snaps = snapshots(db, p),
+    done = log(db, p, view);
   const token = digest(
     // The genre only previews priorities, so it must not invalidate an open page.
     JSON.stringify([
@@ -42,9 +44,10 @@ export function context(db: DatabaseSync, id: string, genre: string | null = nul
       current.map((s) => s.job),
       genre ? decisions(db, p, current) : view,
       snaps,
+      done,
     ]),
   );
-  return { p, all, current, view, snaps, token };
+  return { p, all, current, view, snaps, done, token };
 }
 
 // How steady each trait is, article by article, and whether it differs from what the model writes alone.
@@ -76,15 +79,17 @@ function habits(db: DatabaseSync, current: Sample[], focus: string) {
   };
 }
 
+const comparable = (db: DatabaseSync, current: Sample[]) => nearest(references(db), current, enough.reference).list;
+
 export function styleView(db: DatabaseSync, data: Fields) {
   const genre = string(data.genre) ? getGenre(db, string(data.genre)).id : null;
-  const { p, all, current, view, snaps, token } = context(db, required(data.profile), genre);
+  const { p, all, current, view, snaps, done, token } = context(db, required(data.profile), genre);
   const focus = string(data.focus),
     other = string(data.other),
     without = string(data.without),
     snapshot = string(data.snapshot);
   ensure([other, without, snapshot].filter(Boolean).length <= 1);
-  const base = { profile: p, members: memberStates(db, p.id), token, snapshots: snaps, omitted: all.length - current.length };
+  const base = { profile: p, members: memberStates(db, p.id), token, snapshots: snaps, decided: done, omitted: all.length - current.length };
   if (snapshot) {
     const old = previous(db, p, all, view, snapshot);
     return {
@@ -125,8 +130,8 @@ export function styleView(db: DatabaseSync, data: Fields) {
   }
   if (data.habits) return { ...habits(db, current, focus), token };
   if (data.suggest) {
-    const drafts = nearest(references(db), current, enough.reference).list;
-    return { list: proposals(db, view, current, drafts), articles: current.length, drafts: drafts.length, limits: enough, token };
+    const drafts = comparable(db, current);
+    return { list: proposals(db, p, view, current, drafts), articles: current.length, drafts: drafts.length, limits: enough, token };
   }
   if (data.topic)
     return {
@@ -147,12 +152,13 @@ export function styleChange(db: DatabaseSync, data: Fields) {
     const { p, all, current, view, token } = context(db, required(data.profile));
     ensure(token === data.token, '档案已变化，请刷新后重试');
     if (data.action === 'snapshot') saveSnapshot(db, p, current, view);
-    else if (data.action === 'adopt')
-      adopt(db, p, view, current, nearest(references(db), current, enough.reference).list, required(data.template));
     else if (data.action === 'restore') restore(db, p, all, view, required(data.snapshot));
     else if (data.action === 'reset')
       db.prepare('DELETE FROM style_omissions WHERE profile_id=?').run(p.id);
-    else revise(db, p, current, view, data);
+    else if (['status', 'edit', 'adopt', 'reject', 'merge', 'undo'].includes(String(data.action))) {
+      const near = decide(db, p, view, current, () => comparable(db, current), data);
+      if (near) return { id: p.id, near };
+    } else revise(db, p, current, view, data);
     return { id: p.id };
   });
 }
