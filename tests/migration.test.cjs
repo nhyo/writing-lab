@@ -179,10 +179,10 @@ test('F08 旧任务升级后仍能打开、选材、提取规则和导入成稿'
   }
 });
 
-test('H10 第六阶段每个迁移中途失败时都回到原版本，去掉故障后可继续升级', (t) => {
+test('H10 第 21 版起每个迁移中途失败时都回到原版本，去掉故障后可继续升级', (t) => {
   const { migrate } = require('../dist/db/connection');
   const names = fs.readdirSync('server/db/migrations').filter((f) => f >= '021').sort();
-  assert.equal(names.length, 4);
+  assert.equal(names.length, 5);
   for (const [i, broken] of names.entries()) {
     const dir = temporary(t, 'phase6-rollback-');
     // 停在前一版本，与已部署过中间版本的文库相同。
@@ -204,7 +204,7 @@ test('H10 第六阶段每个迁移中途失败时都回到原版本，去掉故�
           assert.deepEqual(tables(), schema);
           assert.deepEqual(fingerprint(one), before);
           migrate(db);
-          assert.equal(db.prepare('PRAGMA user_version').get().user_version, 24);
+          assert.equal(db.prepare('PRAGMA user_version').get().user_version, 25);
           assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
         } finally {
           db.close();

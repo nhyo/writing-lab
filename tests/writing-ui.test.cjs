@@ -450,3 +450,81 @@ test('来源与预览 · 按文章选择，全选、取消、超出上限和提�
   await page.getByText('实际请求正文').waitFor();
   assert.deepEqual(errors, []);
 });
+
+test('正文 · 本地检测不打断写作，改动后标明过期，刷新后仍在', async (t) => {
+  const dir = fs.mkdtempSync(path.resolve('private/check-ui-'));
+  let release;
+  const seen = [];
+  const app = buildApp(dir, undefined, (body) => {
+    seen.push(body);
+    return new Promise((resolve, reject) => (release = (s) => (s === null ? reject(Error('x')) : resolve({ model: 'fixture', tokens: 30, scores: [s] }))));
+  });
+  const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: 'chrome' });
+  t.after(async () => {
+    await browser.close();
+    app.server.closeAllConnections();
+    await app.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.setDefaultTimeout(5000);
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  const click = (name) => page.getByRole('button', { name, exact: true }).click();
+  const strip = page.locator('#draft-check');
+  const has = (text) => strip.getByText(text).waitFor();
+  const body = page.locator('#draft-body');
+  const finish = async (score) => {
+    while (!release) await page.waitForTimeout(20);
+    release(score);
+    release = null;
+  };
+  const shot = async (file) => {
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), page.viewportSize().width);
+    if (process.env.LAB_SCREENSHOTS) await page.screenshot({ path: path.join('private', file + '.png') });
+  };
+  await page.goto(await app.listen({ port: 0, host: '127.0.0.1' }));
+  await click('写作台');
+  assert.equal(await strip.isVisible(), false);
+  await click('本地检测');
+  await page.getByText('正文还是空的').waitFor();
+  const first = '雪下了一夜，早上才停。\n我去楼下看了看车。';
+  await body.fill(first);
+  await click('本地检测');
+  await has('正在本机检测');
+  // 检测时仍能继续写，结果只对应点击时的正文。
+  await body.fill(first + '又写一句。');
+  await finish(0.62);
+  await has('Human 得分 62.0 / 100');
+  await has('正文已改动');
+  assert.deepEqual(seen, [first]);
+  await body.fill(first);
+  await strip.getByText('正文已改动').waitFor({ state: 'detached' });
+  await shot('check-desktop');
+  await body.fill(first + '重写结尾。');
+  await click('重新检测');
+  await finish(0.31);
+  await has('上次 62.0');
+  await page.getByText('已保存到本机').first().waitFor();
+  await page.reload();
+  await click('写作台');
+  await has('Human 得分 31.0 / 100');
+  assert.equal(await strip.getByText('正文已改动').count(), 0);
+  // 失败时保留原结果。
+  await click('本地检测');
+  await finish(null);
+  await strip.locator('.danger').waitFor();
+  await has('Human 得分 31.0 / 100');
+  // 新草稿没有结果，切换后各看各的。
+  await click('＋ 新建草稿');
+  assert.equal(await strip.isVisible(), false);
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.reload();
+  await click('写作台');
+  await has('Human 得分 31.0 / 100');
+  await strip.scrollIntoViewIfNeeded();
+  await shot('check-mobile');
+  await click('清除结果');
+  await strip.waitFor({ state: 'hidden' });
+  assert.deepEqual(errors, []);
+});

@@ -76,7 +76,7 @@ test('本机身份隔离文库、风格、素材、历史和原件，切换后�
   assert.equal(saved.revision, 1);
   assert.equal(saved.edit, 1);
   await call(otherA, 'writing/drafts', { ...update, topic: '过期修改', body: '' }, 400);
-  assert.deepEqual(await call(a, draftPath), { ...saved, body: update.body });
+  assert.deepEqual(await call(a, draftPath), { ...saved, body: update.body, check: null });
   assert.doesNotMatch(JSON.stringify(await call(a, 'writing')), /手写草稿/);
   const query = { task: task.id, revision: 1 };
   const out = await call(a, 'writing/import', { ...query, body: '甲的历史稿。' });

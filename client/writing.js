@@ -55,6 +55,10 @@ const Writer = (() => {
     changed = false,
     timer,
     saving,
+    // The last local check, the text it saw, and the draft being checked right now.
+    check = null,
+    checked = null,
+    checking = '',
     // Pasted text is reported once, so it is never mistaken for the author's own rewording.
     pasted = [];
   let settingsOpen = !matchMedia('(max-width: 820px)').matches;
@@ -72,6 +76,7 @@ const Writer = (() => {
       history = [];
       manuscript = '';
       edit = 0;
+      check = null;
       return;
     }
     [options, history, pairs] = await Promise.all([
@@ -84,6 +89,7 @@ const Writer = (() => {
       task = { id: draft.id, revision: draft.revision, card: draft.card };
       manuscript = draft.body;
       edit = draft.edit;
+      setCheck(draft.check, manuscript);
     }
   }
   function choices() {
@@ -144,7 +150,8 @@ const Writer = (() => {
     return `<form id="task-form" class="draft-workspace" autocomplete="off">
       <section class="card manuscript">
         <input aria-label="草稿标题" name="topic" placeholder="无标题草稿" value="${esc(c.topic)}" maxlength="500">
-        <div class="spread draft-assist"><div class="row">${b('assist', 'AI 辅写', '', 'compact')}<small>选中润色 · 光标续写</small></div><div class="row">${b('edits', '我的修改', '', 'compact link')}${b('log', '合并记录', '', 'compact link')}</div></div>
+        <div class="spread draft-assist"><div class="row">${b('assist', 'AI 辅写', '', 'compact')}<small>选中润色 · 光标续写</small>${b('check', '本地检测', '', 'compact')}</div><div class="row">${b('edits', '我的修改', '', 'compact link')}${b('log', '合并记录', '', 'compact link')}</div></div>
+        <div id="draft-check" class="note" role="status" hidden></div>
         <textarea id="draft-body" name="body" aria-label="草稿正文" placeholder="从这里开始写作…" maxlength="2000000">\n${esc(manuscript)}</textarea>
         <div class="spread draft-footer">
           <div class="row"><small id="draft-count" title="当前字数 / 初稿目标字数">${tally(manuscript, c.length)}</small><small role="status" id="draft-status">${edit ? '已保存到本机' : '自动保存到本机'}</small></div>
@@ -166,6 +173,49 @@ const Writer = (() => {
         ${input('references', '引用要求', c.references)}</details>
         <div class="row">${b('import', '导入成稿', '', 'compact')}${b('anchors', '关键句补写', '', 'compact')}</div>
       </aside></form>`;
+  }
+  const plain = (s) => s.replace(/\r\n?/g, '\n');
+  function setCheck(value, body) {
+    check = value;
+    checked = value?.fresh ? plain(body) : null;
+  }
+  function showCheck(error = '') {
+    const el = $('draft-check');
+    if (!el) return;
+    const running = !!checking && checking === task?.id;
+    el.hidden = !running && !check && !error;
+    document.querySelector('[data-act=write-check]').disabled = running;
+    if (el.hidden) return;
+    const stale = check && plain($('draft-body').value) !== checked;
+    const score = (n) => (n * 100).toFixed(1);
+    const html = running
+      ? '<strong>正在本机检测…</strong><small>可以继续写，结果对应点击时的正文。</small>'
+      : (error ? `<p class="danger">${esc(error)}</p>` : '') +
+        (check
+          ? `<div class="spread"><strong>本地检测 ${tag(check.label, check.label === 'Human' && !stale ? 'good' : '')}　Human 得分 ${score(check.human)} / 100</strong><div class="row">${stale ? b('check', '重新检测', '', 'compact') : ''}${b('uncheck', '清除结果', '', 'compact link')}</div></div>
+ <small>${stale ? '<b>正文已改动，这是改动前的结果。</b>' : ''}${check.previous === null ? '' : `上次 ${score(check.previous)}。`}${check.tokens} 词元 · ${check.windows} 窗口。只在本机运行，不上传。仅供参考，短文尤其容易误判。</small>`
+          : '');
+    // Typing calls this often, so an unchanged strip is left alone.
+    if (el.dataset.html !== html) {
+      el.dataset.html = html;
+      el.innerHTML = html;
+    }
+  }
+  // Runs beside the editor. The page stays usable, and another draft may be opened meanwhile.
+  async function detect() {
+    const { id } = task;
+    const body = manuscript;
+    let error = '';
+    checking = id;
+    showCheck();
+    try {
+      const result = await api('local-review', { task: id, edit });
+      if (task?.id === id) setCheck(result.check, body);
+    } catch (e) {
+      error = e.message;
+    }
+    checking = '';
+    showCheck(task?.id === id ? error : '');
   }
   function toggleSettings(open) {
     settingsOpen = open;
@@ -259,6 +309,7 @@ const Writer = (() => {
     }
     changed = true;
     statusText('尚有修改');
+    if (e.target.id === 'draft-body') showCheck();
     if (['draft-body', 'length'].includes(e.target.id || e.target.name))
       $('draft-count').textContent = tally($('draft-body').value, $('task-form').elements.namedItem('length').value);
     clearTimeout(timer);
@@ -418,6 +469,7 @@ const Writer = (() => {
     summarize();
   }
   function summarize() {
+    showCheck();
     if (!$('source-total')) return;
     const keys = picked();
     const list = options.sources.filter((s) => keys.has(s.key));
@@ -665,6 +717,16 @@ const Writer = (() => {
         const body = $('draft-body');
         return prepare({ start: body.selectionStart, end: body.selectionEnd, edit });
       }
+      case 'check':
+        if (!$('draft-body').value.trim()) return message('正文还是空的，写一些再检测');
+        if (checking) return message('本机正在检测，请稍后再试');
+        await flush(true);
+        void detect();
+        return;
+      case 'uncheck':
+        await api('local-review', { task: task.id, clear: true });
+        setCheck(null);
+        return showCheck();
       case 'log':
         if (!task) return message('暂无已合并的改动');
         return DraftMerge.log(taskInfo(), returnToEditor);
@@ -682,6 +744,7 @@ const Writer = (() => {
         history = [];
         manuscript = '';
         edit = 0;
+        check = null;
         render();
         $('draft-body').focus();
         return;

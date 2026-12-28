@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { transaction } from '../db/connection';
-import { string, choice, ensure, one, rows, type Fields } from './common';
+import { digest, string, choice, ensure, one, rows, type Fields } from './common';
 import { required } from './decisions';
 import { pickGenre } from './genres';
 import { getStyle } from './profiles';
@@ -90,11 +90,22 @@ export function saveTask(db: DatabaseSync, data: Fields) {
   return transaction(db, () => appendCard(db, data, false));
 }
 
+// `fresh` tells whether the stored result is about exactly this text.
+export function draftCheck(db: DatabaseSync, id: string, body: string) {
+  const row = db.prepare('SELECT * FROM draft_checks WHERE task_id=?').get(id) as
+    | { digest: string; tokens: number; scores: string; human: number; previous: number | null }
+    | undefined;
+  if (!row) return null;
+  const { tokens, human, previous } = row;
+  const label = human >= 0.5 ? 'Human' : 'AI';
+  return { tokens, human, previous, label, windows: JSON.parse(row.scores).length, fresh: row.digest === digest(body) };
+}
 export function readDraft(db: DatabaseSync, id: string) {
   const current = task(db, id);
   const draft = db.prepare('SELECT body,edit FROM writing_drafts WHERE task_id=?').get(id) as
     { body: string; edit: number } | undefined;
-  return { ...current, body: draft?.body ?? '', edit: draft?.edit ?? 0 };
+  const body = draft?.body ?? '';
+  return { ...current, body, edit: draft?.edit ?? 0, check: draftCheck(db, id, body) };
 }
 
 export function saveDraft(db: DatabaseSync, data: Fields) {

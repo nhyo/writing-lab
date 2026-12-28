@@ -219,6 +219,53 @@ test('迁移 9 → 10 保存旧注释，清理旧接口表，随版本一并删�
     db.close();
   }
 });
+test('写作台草稿自检只认当时的正文，记住上次得分，不建文章版本', async (t) => {
+  const { docs, db } = setup(t);
+  const { saveDraft, readDraft } = require('../dist/services/tasks');
+  const save = (body, last) => saveDraft(db, { ...last?.card, topic: '草稿', ...(last ? { id: last.id, revision: last.revision, edit: last.edit } : { edit: 0 }), body });
+  let score = 0.8;
+  const check = localReview(docs, async (body) => {
+    assert.equal(body, readDraft(db, draft.id).body);
+    return { model: 'fixture', scores: [score], tokens: 11 };
+  });
+  let draft = save('下雪了。\n我去看车。');
+  const ask = (extra) => check({ task: draft.id, edit: draft.edit, ...extra });
+  assert.equal(readDraft(db, draft.id).check, null);
+  let r = (await ask()).check;
+  assert.deepEqual([r.human, r.label, r.previous, r.fresh, r.windows], [0.8, 'Human', null, true, 1]);
+  // 同一正文重测不改变“上次”。
+  score = 0.7;
+  assert.equal((await ask()).check.previous, null);
+  await assert.rejects(ask({ edit: 99 }), /已变化/);
+  draft = save('雪停了。', draft);
+  assert.equal(readDraft(db, draft.id).check.fresh, false);
+  score = 0.2;
+  r = (await ask()).check;
+  assert.deepEqual([r.label, r.previous, r.fresh], ['AI', 0.7, true]);
+  // 检测途中继续写，结果仍属于检测时的正文。失败不覆盖。
+  let done;
+  const slow = localReview(docs, () => new Promise((resolve) => (done = resolve)));
+  const work = slow({ task: draft.id, edit: draft.edit });
+  await assert.rejects(slow({ task: draft.id, edit: draft.edit }), /正在/);
+  draft = save('雪停了。又写一句。', draft);
+  done({ model: 'fixture', scores: [0.6], tokens: 11 });
+  assert.equal((await work).check.fresh, true);
+  assert.equal(readDraft(db, draft.id).check.fresh, false);
+  score = 7;
+  await assert.rejects(ask(), /异常/);
+  assert.equal(readDraft(db, draft.id).check.human, 0.6);
+  assert.equal((await ask({ clear: true })).check, null);
+  assert.equal(readDraft(db, draft.id).check, null);
+  draft = save(' ', draft);
+  await assert.rejects(ask(), /空的/);
+  assert.equal(db.prepare('SELECT count(*) n FROM documents').get().n, 0);
+  // 删除草稿时一并删除结果。
+  draft = save('留一句。', draft);
+  score = 0.5;
+  await ask();
+  db.prepare('DELETE FROM writing_drafts WHERE task_id=?').run(draft.id);
+  assert.equal(db.prepare('SELECT count(*) n FROM draft_checks').get().n, 0);
+});
 if (process.env.LAB_MODEL_TEST === '1')
   test('真实中文 ONNX CPU，跨窗口并保留尾段', async (t) => {
     const { docs, info } = setup(t);

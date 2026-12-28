@@ -958,7 +958,7 @@ summary {
   margin-top: 10px;
   gap: 4px;
 }
-.draft-assist + #draft-body {
+.draft-assist ~ #draft-body {
   margin-top: 8px;
   height: max(390px, calc(100vh - 480px));
 }
@@ -1410,4 +1410,15 @@ label[hidden] {
 }
 .source-bar #source-total {
   flex: 1 1 260px;
+}
+
+#draft-check {
+  margin: 10px 0 0;
+}
+#draft-check:not([hidden]) + #draft-body {
+  height: max(390px, calc(100vh - 585px));
+}
+#draft-check small {
+  display: block;
+  margin-top: 4px;
 }
