@@ -1,6 +1,14 @@
 # 本人文书、实验记录与报告
 /private/*
-!/private/README.md
+/docs/*
+!/docs/local-library.md
+/experiments/
+/tests/
+/*.code-workspace
+/scripts/test-all.cjs
+/web/*
+!/web/files.js
+!/web/engine.js
 writing-lab*.json
 metrics*.csv
 sources*.csv
