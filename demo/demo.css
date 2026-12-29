@@ -81,6 +81,19 @@
   font: 700 17px/1.45 'Segoe UI', 'Microsoft YaHei', sans-serif;
   padding-right: 18px;
 }
+.demo-tour .driver-popover-title small {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--green);
+  font-size: 12px;
+}
+.demo-tour .driver-popover-description ul {
+  margin: 0 0 10px;
+  padding-left: 18px;
+}
+.demo-tour .driver-popover-description b {
+  color: var(--ink);
+}
 .demo-tour .driver-popover-description {
   font: 14px/1.7 'Segoe UI', 'Microsoft YaHei', sans-serif;
   color: var(--muted);

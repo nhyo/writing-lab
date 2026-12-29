@@ -70,8 +70,10 @@
 
   // `arrive` brings the page to the step from anywhere, which is also what makes "back" work.
   // `act` marks a step whose highlighted button the visitor may click instead of "next".
+  // Each page is introduced by its button at the top, seen from the page before it, then shown in a few steps.
   const steps = [
     { key: 'welcome' },
+    { key: 'deskTab', page: 'writing', element: '[data-nav=writing]', act: true, arrive: () => open('library') },
     { key: 'draft', element: '.manuscript', arrive: () => desk('editor') },
     { key: 'sourcesTab', element: '[data-act=write-tab][data-value=sources]', act: true, arrive: () => desk('editor') },
     { key: 'advice', element: '[data-group=advice] .writing-source', arrive: () => desk('sources') },
@@ -101,8 +103,9 @@
         } else await desk('editor');
       },
     },
-    { key: 'profile', element: '.style-tabs + *', arrive: () => style(1) },
-    { key: 'rules', element: '[data-rule]', arrive: () => style(3) },
+    { key: 'libraryTab', page: 'library', element: '[data-nav=library]', act: true, arrive: () => desk('editor') },
+    { key: 'add', element: '#app .spread .actions', arrive: () => open('library') },
+    { key: 'article', element: '#results .entry', arrive: () => open('library') },
     {
       key: 'versions', element: '#rev-diff',
       async arrive() {
@@ -117,8 +120,13 @@
         await until(() => find('#rev-delta .prose'));
       },
     },
+    { key: 'profilesTab', page: 'profiles', element: '[data-nav=profiles]', act: true, arrive: () => open('library') },
+    { key: 'profile', element: '.style-tabs + *', arrive: () => style(1) },
+    { key: 'rules', element: '[data-rule]', arrive: () => style(3) },
+    { key: 'distill', element: '.style-tabs + *', arrive: () => style(6) },
+    { key: 'materialsTab', page: 'materials', element: '[data-nav=materials]', act: true, arrive: () => style(1) },
     { key: 'materials', element: '#app .card', arrive: () => open('materials') },
-    { key: 'end', element: '#demo-menu' },
+    { key: 'end', page: '', element: '#demo-menu' },
   ];
 
   let guide, moving = false;
@@ -148,12 +156,14 @@
     memory.set('toured', '1');
     find('#demo-menu').open = false;
     const { next, previous, done, start, skip, progress } = ui.tour;
+    let page = '';
+    const pages = steps.map((step) => (page = step.page ?? page));
     guide = window.driver.js.driver({
       steps: steps.map(({ key, element, act }, i) => ({
         ...(element ? { element } : {}),
         disableActiveInteraction: !act && key !== 'patch',
         popover: {
-          title: ui.tour.steps[key][0],
+          title: (pages[i] ? `<small>${find(`[data-nav=${pages[i]}]`).textContent}</small>` : '') + ui.tour.steps[key][0],
           description: ui.tour.steps[key][1],
           ...(i ? {} : { nextBtnText: start, prevBtnText: skip, disableButtons: [] }),
           onNextClick: () => (i === steps.length - 1 ? guide.destroy() : go(i + 1)),

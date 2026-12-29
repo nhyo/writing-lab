@@ -62,18 +62,31 @@ async function visit(browser, lang, opened) {
   await page.waitForSelector('.driver-popover');
   assert.equal(new URL(page.url()).pathname, zh ? '/' : '/en/');
   const at = (n) => page.waitForFunction((n) => document.querySelector('.driver-popover-progress-text')?.textContent.startsWith(n + ' /'), n);
-  for (let n = 1; n < 15; n++) {
+  const last = Number((await page.textContent('.driver-popover-progress-text')).split('/')[1]);
+  const entered = [];
+  for (let n = 1; n < last; n++) {
     await at(n);
-    if (n === 6 || n === 10 || n === 13) {
+    if ([7, 11, 12, 13, 15, 16, 17, 20, 21].includes(n)) {
       await page.click('.driver-popover-prev-btn');
       await at(n - 1);
       await page.click('.driver-popover-next-btn');
       await at(n);
     }
     await translated('tour ' + n);
-    await page.click('.driver-popover-next-btn');
+    // Where a page's button is highlighted, it can be clicked itself.
+    const button = page.locator('[data-nav].driver-active-element');
+    if (await button.count()) {
+      const name = await button.getAttribute('data-nav');
+      assert.equal(await button.getAttribute('aria-current'), 'false', name);
+      await button.click();
+      await at(n + 1);
+      assert.equal(await page.locator(`[data-nav=${name}]`).getAttribute('aria-current'), 'true', name);
+      entered.push(name);
+    } else await page.click('.driver-popover-next-btn');
   }
-  await at(15);
+  assert.deepEqual(entered, ['writing', 'library', 'profiles', 'materials']);
+  await at(last);
+  await translated('tour ' + last);
   await page.click('.driver-popover-next-btn');
   await page.waitForSelector('.driver-popover', { state: 'detached' });
   step('tour');
