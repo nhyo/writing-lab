@@ -1,0 +1,39 @@
+{
+ "kind": "punctuation",
+ "label": "Punctuation",
+ "language": "zh-CN",
+ "version": "1",
+ "source": "written for this project",
+ "license": "same as this project, no third-party word lists",
+ "data": {
+  "pairs": [
+   [
+    "…",
+    "..."
+   ],
+   [
+    "—",
+    "--"
+   ],
+   [
+    "’",
+    "'"
+   ]
+  ],
+  "general": [
+   [
+    "...",
+    "…"
+   ],
+   [
+    "--",
+    "—"
+   ]
+  ],
+  "repeated": [
+   ",",
+   ";",
+   ":"
+  ]
+ }
+}

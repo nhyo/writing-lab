@@ -1,0 +1,30 @@
+{
+ "kind": "protection",
+ "label": "Protected text",
+ "language": "zh-CN",
+ "version": "1",
+ "source": "written for this project",
+ "license": "same as this project, no third-party word lists",
+ "data": {
+  "pairs": [
+   [
+    "“",
+    "”",
+    "quote"
+   ]
+  ],
+  "labels": {
+   "quote": "Quotation",
+   "title": "Title",
+   "code": "Code",
+   "formula": "Formula",
+   "link": "Link",
+   "email": "Email",
+   "citation": "Citation number",
+   "heading": "Heading line",
+   "table": "Table",
+   "markup": "Markup",
+   "lock": "Text you locked"
+  }
+ }
+}

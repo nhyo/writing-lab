@@ -1,0 +1,27 @@
+{
+ "kind": "lexicon",
+ "label": "Words",
+ "language": "zh-CN",
+ "version": "1",
+ "source": "written for this project",
+ "license": "same as this project, no third-party word lists",
+ "data": {
+  "words": {
+   "however": "conjunction",
+   "yet": "conjunction",
+   "therefore": "conjunction",
+   "so": "conjunction",
+   "meanwhile": "conjunction",
+   "moreover": "conjunction"
+  },
+  "whole": [
+   "however",
+   "therefore"
+  ],
+  "verbs": [
+   "say",
+   "go",
+   "make"
+  ]
+ }
+}

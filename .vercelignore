@@ -1,0 +1,15 @@
+private/
+experiments/
+tests/
+dist/
+demo-dist/
+docs/
+web/app.js
+web/*.html
+web/sample.js
+web/style.css
+*.sqlite*
+*.db*
+*.docx
+*.pdf
+.env*

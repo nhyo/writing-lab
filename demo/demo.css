@@ -1,0 +1,149 @@
+/* Only what the demo adds to the page. Colours come from the application's own style sheet. */
+#demo {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-left: auto;
+  font-size: 13px;
+  white-space: nowrap;
+}
+#demo + #identity {
+  margin-left: 0;
+}
+.bar:has(#demo) {
+  gap: 34px;
+}
+.bar:has(#demo) > #demo {
+  margin-right: -16px;
+}
+#demo-menu {
+  position: relative;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+#demo-menu summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 5px 11px;
+  border-radius: 30px;
+  background: var(--faint);
+  color: var(--green);
+  font-weight: 600;
+}
+#demo-menu summary::-webkit-details-marker {
+  display: none;
+}
+#demo-language {
+  color: var(--green);
+  font-weight: 600;
+  text-decoration: none;
+}
+#demo-language:hover {
+  text-decoration: underline;
+}
+.demo-panel {
+  position: absolute;
+  z-index: 20;
+  top: calc(100% + 10px);
+  right: 0;
+  width: min(330px, 88vw);
+  padding: 16px 18px;
+  white-space: normal;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 14px 40px #1d322f26;
+}
+.demo-panel p {
+  margin: 0 0 9px;
+  color: var(--muted);
+}
+.demo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.demo-panel > a {
+  display: inline-block;
+  margin-top: 12px;
+  color: var(--muted);
+}
+.driver-popover.demo-tour {
+  max-width: min(360px, 92vw);
+  padding: 18px 20px;
+  border-radius: 14px;
+  color: var(--ink);
+  font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif;
+}
+.demo-tour .driver-popover-title {
+  font: 700 17px/1.45 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  padding-right: 18px;
+}
+.demo-tour .driver-popover-description {
+  font: 14px/1.7 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  color: var(--muted);
+}
+.demo-tour .driver-popover-footer button {
+  padding: 7px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font: 600 13px/1.4 'Segoe UI', 'Microsoft YaHei', sans-serif;
+  text-shadow: none;
+}
+.demo-tour .driver-popover-footer .driver-popover-next-btn {
+  border-color: var(--green);
+  background: var(--green);
+  color: white;
+}
+.demo-tour .driver-popover-footer button:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 2px;
+}
+.demo-tour .driver-popover-footer button:disabled {
+  opacity: 0.55;
+}
+@media (max-width: 1000px) {
+  .bar:has(#demo) {
+    gap: 18px;
+  }
+}
+@media (max-width: 900px) {
+  .bar:has(#demo) {
+    height: auto;
+    flex-wrap: wrap;
+    gap: 10px;
+    padding-top: 12px;
+  }
+  .bar:has(#demo) nav {
+    width: 100%;
+    order: 3;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    gap: 22px;
+    height: 45px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .bar:has(#demo) nav button {
+    flex: none;
+    padding-inline: 0;
+  }
+  .bar:has(#demo) > #demo {
+    margin-right: 0;
+    gap: 10px;
+  }
+}
+@media (max-width: 480px) {
+  .bar:has(#demo) #alias,
+  .bar:has(#demo) .local svg {
+    display: none;
+  }
+  .bar:has(#demo) button.local {
+    padding: 4px;
+  }
+  .demo-panel {
+    right: -90px;
+  }
+}

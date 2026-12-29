@@ -8,12 +8,16 @@
   },
   "scripts": {
     "build": "tsc",
+    "build:demo": "node scripts/demo.mjs",
+    "dev:demo": "node scripts/demo.mjs --serve",
     "model:install": "python -I scripts/local_review.py --install",
     "check": "tsc --noEmit",
     "start": "npm run build && node dist/main.js"
   },
   "devDependencies": {
+    "@sqlite.org/sqlite-wasm": "^3.55.0-build1",
     "@types/node": "24.19.5",
+    "driver.js": "^1.14.0",
     "typescript": "5.9.3"
   },
   "dependencies": {

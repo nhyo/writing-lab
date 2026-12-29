@@ -26,6 +26,8 @@ sources*.csv
 *.log
 *.tsbuildinfo
 /dist/
+/demo-dist/
+/.vercel/
 /coverage/
 /.cache/
 /.npm/

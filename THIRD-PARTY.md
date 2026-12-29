@@ -25,3 +25,11 @@
     LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE.
+
+## 在线体验版附带的组件
+
+以下组件通过 npm 安装，构建体验版时会一起发布，许可全文写入 `demo-dist/assets/LICENSES.txt`。
+
+- [driver.js](https://github.com/kamranahmedse/driver.js)，MIT，用于新手引导
+- [SQLite WASM](https://github.com/sqlite/sqlite-wasm)，Apache-2.0，用于在浏览器中保存示例文库
+- [jsdiff](https://github.com/kpdecker/jsdiff)，BSD-3-Clause，用于比较文本，完整版也使用

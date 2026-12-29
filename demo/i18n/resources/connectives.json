@@ -1,0 +1,26 @@
+{
+ "kind": "connectives",
+ "label": "Sentence openers",
+ "language": "zh-CN",
+ "version": "1",
+ "source": "written for this project",
+ "license": "same as this project, no third-party word lists",
+ "data": {
+  "groups": [
+   [
+    "However",
+    "Yet"
+   ],
+   [
+    "Therefore",
+    "So"
+   ],
+   [
+    "Meanwhile"
+   ],
+   [
+    "Moreover"
+   ]
+  ]
+ }
+}

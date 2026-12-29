@@ -1,0 +1,21 @@
+{
+ "kind": "grammar",
+ "label": "Long sentences",
+ "language": "zh-CN",
+ "version": "1",
+ "source": "written for this project",
+ "license": "same as this project, no third-party word lists",
+ "data": {
+  "before": [
+   "however",
+   "therefore",
+   "but"
+  ],
+  "paired": [
+   "although",
+   "if",
+   "not only",
+   "unless"
+  ]
+ }
+}

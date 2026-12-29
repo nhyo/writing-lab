@@ -1,0 +1,14 @@
+{
+ "kind": "genres",
+ "label": "Genre settings",
+ "language": "zh-CN",
+ "version": "1",
+ "source": "written for this project",
+ "license": "same as this project, no third-party word lists",
+ "data": {
+  "default": {
+   "split": null
+  },
+  "genres": {}
+ }
+}
